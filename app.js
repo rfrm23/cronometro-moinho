@@ -27,7 +27,9 @@ const ls = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sem armazenamento */ } },
 };
-const defs = { owner: '', repo: 'cronometro-moinho-dados', token: '', rawMic: true, keepAudio: true, label: 'cafe', ...ls.get(DEF_KEY, {}) };
+// No GitHub Pages o endereço é <utilizador>.github.io: daí sai o utilizador por omissão.
+const pagesOwner = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : '';
+const defs = { owner: pagesOwner, repo: 'cronometro-moinho-dados', token: '', rawMic: true, keepAudio: true, label: 'cafe', ...ls.get(DEF_KEY, {}) };
 const saveDefs = () => ls.set(DEF_KEY, defs);
 let fingerprint = ls.get(FP_KEY, null);
 const usableFp = () => (D.fingerprintUsable(fingerprint) ? fingerprint : null);
@@ -1020,7 +1022,7 @@ async function renderDefs() {
   ].join('\n');
 }
 function saveDefsFromForm() {
-  defs.owner = $('d-owner').value.trim();
+  defs.owner = $('d-owner').value.trim() || pagesOwner;
   defs.repo = $('d-repo').value.trim() || 'cronometro-moinho-dados';
   defs.token = $('d-token').value.trim();
   defs.rawMic = $('d-raw').checked;
