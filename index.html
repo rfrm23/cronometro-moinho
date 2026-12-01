@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cronómetro do Moinho</title>
+<meta name="description" content="Mede quanto tempo o moinho da máquina de café mói, pelo som.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Moinho">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#14110e">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+/* Layout: uma coluna de telemóvel; leitura grande em cima, espectrograma ao meio, ação em baixo; barra de separadores fixa. */
+:root {
+  --bg: #f3f0eb;
+  --surface: #ffffff;
+  --surface-2: #ebe6df;
+  --text: #1d1915;
+  --muted: #6d655b;
+  --line: #ddd5ca;
+  --accent: #a8661f;      /* crema */
+  --on-accent: #ffffff;
+  --vazio: #3a6a96;       /* moinho em vazio */
+  --on-vazio: #ffffff;
+  --ok: #3b7a4a;
+  --danger: #b2402d;
+  --scope: #0c0a08;       /* fundo do espectrograma, igual nos dois temas */
+  --scope-ink: rgba(255, 244, 228, .62);
+  --f-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  --f-num: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --f-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --tabs-h: 60px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #13100d;
+    --surface: #1d1915;
+    --surface-2: #29231d;
+    --text: #f2ebe1;
+    --muted: #a3988a;
+    --line: #382f27;
+    --accent: #e3a35a;
+    --on-accent: #1c1206;
+    --vazio: #8bb6dc;
+    --on-vazio: #0c1724;
+    --ok: #82c290;
+    --danger: #ea7a63;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.45 var(--f-ui);
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom, 0px) + 24px);
+  -webkit-tap-highlight-color: transparent;
+}
+[hidden] { display: none !important; }
+.wrap {
+  max-width: 560px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+header.top {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-block: 14px 6px;
+}
+header.top h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: .01em; }
+header.top .ver { font: 12px var(--f-mono); color: var(--muted); }
+h2 { font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 28px 0 10px; }
+p { margin: 0; }
+.lead { color: var(--muted); }
+.hint { color: var(--muted); font-size: 14px; }
+.view { display: flex; flex-direction: column; gap: 14px; }
+
+/* ---- leitura do cronómetro */
+.readout { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-block: 8px 4px; }
+.pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border-radius: 999px;
+  background: var(--surface-2); color: var(--text);
+  font-size: 14px; font-weight: 600;
+}
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.pill[data-s="escuta"] .dot { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.pill[data-s="cafe"], .pill[data-s="moinho"] { background: var(--accent); color: var(--on-accent); }
+.pill[data-s="cafe"] .dot, .pill[data-s="moinho"] .dot { background: var(--on-accent); }
+.pill[data-s="vazio"] { background: var(--vazio); color: var(--on-vazio); }
+.pill[data-s="vazio"] .dot { background: var(--on-vazio); }
+.pill[data-s="fim"] .dot { background: var(--ok); }
+.pill[data-s="erro"] .dot { background: var(--danger); }
+@keyframes pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .pill .dot { animation: none !important; } }
+.time {
+  font-family: var(--f-num); font-weight: 600;
+  font-size: clamp(72px, 24vw, 120px); line-height: 1;
+  font-variant-numeric: tabular-nums; letter-spacing: -.02em;
+}
+.time small { font-size: .32em; font-weight: 500; color: var(--muted); margin-left: .12em; letter-spacing: 0; }
+.split { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; font-size: 14px; }
+.split span { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); }
+.split i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.split b { font-variant-numeric: tabular-nums; font-weight: 650; }
+.sw-cafe { background: var(--accent); }
+.sw-vazio { background: var(--vazio); }
+
+/* ---- espectrograma */
+.scope { position: relative; border-radius: 14px; overflow: hidden; background: var(--scope); }
+.scope canvas { display: block; width: 100%; height: 168px; }
+.scope.tall canvas { height: 220px; }
+.scope .axis { position: absolute; inset: 0; pointer-events: none; }
+.scope .axis span {
+  position: absolute; right: 8px; transform: translateY(-50%);
+  font: 10px/1 var(--f-mono); color: var(--scope-ink);
+  text-shadow: 0 0 3px #000, 0 0 2px #000;
+}
+.scope .empty {
+  position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
+  color: var(--scope-ink); font-size: 14px; padding: 16px;
+}
+.meta-line { display: flex; justify-content: space-between; gap: 12px; font: 12px var(--f-mono); color: var(--muted); min-height: 1.4em; }
+.meta-line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- botões */
+button { font: inherit; color: inherit; }
+.btn {
+  appearance: none; border: 1px solid var(--line); background: var(--surface);
+  border-radius: 12px; padding: 10px 14px; font-weight: 600; cursor: pointer;
+  min-height: 44px;
+}
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.btn.big { width: 100%; min-height: 60px; font-size: 19px; border-radius: 16px; }
+.btn.danger { color: var(--danger); }
+.btn.ghost { background: transparent; }
+.btn.small { min-height: 36px; padding: 6px 12px; font-size: 14px; border-radius: 10px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.row > .btn { flex: 1 1 auto; }
+
+/* ---- cartões e formulários */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.card h3 { margin: 0; font-size: 16px; }
+label.field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
+input[type=text], input[type=password], input[type=url] {
+  font: 16px var(--f-ui); color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; width: 100%; min-width: 0;
+}
+.check { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
+.check input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); flex: none; }
+ol.steps { margin: 0; padding-left: 20px; font-size: 14px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+ol.steps b { color: var(--text); }
+code { font: 13px var(--f-mono); background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
+a { color: var(--accent); }
+
+/* ---- etiquetas de gravação */
+.labels { display: flex; flex-wrap: wrap; gap: 8px; border: 0; margin: 0; padding: 0; }
+.labels label { position: relative; }
+.labels input { position: absolute; opacity: 0; inset: 0; margin: 0; }
+.labels span {
+  display: inline-block; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--surface); font-size: 15px; font-weight: 550; cursor: pointer;
+}
+.labels input:checked + span { background: var(--text); color: var(--bg); border-color: var(--text); }
+.labels input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
+.labels input:disabled + span { opacity: .5; }
+.rec-row { display: flex; align-items: center; gap: 14px; }
+.rec-btn {
+  width: 76px; height: 76px; border-radius: 50%; border: 4px solid var(--text); background: var(--surface);
+  display: grid; place-items: center; cursor: pointer; flex: none; padding: 0;
+}
+.rec-btn i { width: 30px; height: 30px; border-radius: 50%; background: var(--danger); transition: border-radius .15s, width .15s, height .15s; }
+.rec-btn[aria-pressed="true"] i { width: 26px; height: 26px; border-radius: 6px; }
+.rec-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rec-info strong { font: 600 28px/1 var(--f-num); font-variant-numeric: tabular-nums; }
+.mark-btn { min-height: 64px; font-size: 17px; }
+.mark-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+
+/* ---- listas */
+ol.hist, ul.recs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+ol.hist li {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid var(--line);
+}
+ol.hist .t { font: 600 22px/1.1 var(--f-num); font-variant-numeric: tabular-nums; text-align: right; }
+ol.hist .d { color: var(--muted); font-size: 13px; }
+ol.hist .s { font-size: 13px; color: var(--muted); grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
+.summary { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+ul.recs li { border-bottom: 1px solid var(--line); }
+.rec-head {
+  width: 100%; display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center;
+  background: none; border: 0; padding: 12px 0; text-align: left; cursor: pointer;
+}
+.tag { font-size: 12px; font-weight: 650; padding: 3px 8px; border-radius: 6px; background: var(--surface-2); white-space: nowrap; }
+.tag.cafe { background: var(--accent); color: var(--on-accent); }
+.tag.vazio { background: var(--vazio); color: var(--on-vazio); }
+.rec-head .when { font-size: 14px; min-width: 0; }
+.rec-head .when small { display: block; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rec-head .st { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.rec-head .st.sent { color: var(--ok); }
+.rec-body { padding: 0 0 14px; display: flex; flex-direction: column; gap: 10px; }
+.rec-body canvas { width: 100%; height: 130px; display: block; border-radius: 10px; background: var(--scope); }
+.rec-body audio { width: 100%; }
+.facts { font-size: 14px; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-variant-numeric: tabular-nums; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+.fp-chart { width: 100%; height: 170px; display: block; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); }
+.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+progress { width: 100%; accent-color: var(--accent); }
+.diag { font: 12px/1.6 var(--f-mono); color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+
+/* ---- barra de separadores */
+nav.tabs {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+  background: var(--surface); border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px);
+}
+nav.tabs .in { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); height: var(--tabs-h); }
+nav.tabs button {
+  background: none; border: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font-size: 11px; font-weight: 600; color: var(--muted); cursor: pointer;
+}
+nav.tabs button svg { width: 24px; height: 24px; }
+nav.tabs button[aria-current="page"] { color: var(--accent); }
+nav.tabs button:disabled { opacity: .4; }
+
+.toast {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom, 0px) + 14px);
+  background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px;
+  font-size: 14px; font-weight: 600; max-width: min(92vw, 520px); z-index: 20; text-align: center;
+}
+.err { color: var(--danger); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>Cronómetro do Moinho</h1>
+    <span class="ver" id="ver"></span>
+  </header>
+
+  <!-- ===================== CRONÓMETRO -->
+  <section class="view" id="v-crono" aria-labelledby="t-crono">
+    <div class="readout">
+      <span class="pill" id="c-state" data-s="pronto"><i class="dot"></i><span>Pronto</span></span>
+      <div class="time" id="c-time" aria-live="polite">0,00<small>s</small></div>
+      <div class="split" id="c-split" hidden>
+        <span><i class="sw-cafe"></i>com café <b id="c-cafe">0,00 s</b></span>
+        <span><i class="sw-vazio"></i>em vazio <b id="c-vazio">0,00 s</b></span>
+      </div>
+    </div>
+    <div class="scope">
+      <canvas id="c-spec"></canvas>
+      <div class="axis" id="c-axis"></div>
+      <div class="empty" id="c-empty">Carrega em Armar e depois no botão do café na máquina.</div>
+    </div>
+    <div class="meta-line"><span id="c-mode"></span><span id="c-score"></span></div>
+    <button class="btn primary big" id="c-arm">Armar</button>
+    <p class="err" id="c-err" hidden></p>
+
+    <div class="card" id="c-after" hidden>
+      <h3>Comparar com o cronómetro manual</h3>
+      <p class="hint">Opcional. Se também cronometraste à mão, escreve o tempo: ajuda a afinar a deteção.</p>
+      <div class="row">
+        <label class="field" style="flex:1 1 120px">Tempo manual (s)
+          <input type="text" id="c-manual" inputmode="decimal" placeholder="ex.: 8,4" autocomplete="off">
+        </label>
+        <label class="field" style="flex:2 1 180px">Nota
+          <input type="text" id="c-note" placeholder="ex.: moagem 4, grão novo" autocomplete="off">
+        </label>
+      </div>
+      <button class="btn" id="c-save-manual">Guardar</button>
+    </div>
+
+    <h2>Últimas medições</h2>
+    <p class="summary" id="c-summary"></p>
+    <ol class="hist" id="c-hist"></ol>
+  </section>
+
+  <!-- ===================== GRAVAR -->
+  <section class="view" id="v-gravar" hidden>
+    <p class="lead">Grava exemplos de cada som, para a app aprender o teu moinho. Começa sempre a gravar antes de carregar no botão da máquina.</p>
+    <fieldset class="labels" id="g-labels"><legend class="hint" style="margin-bottom:6px">Tipo de som</legend></fieldset>
+    <p class="hint" id="g-hint"></p>
+    <div class="scope tall">
+      <canvas id="g-spec"></canvas>
+      <div class="axis" id="g-axis"></div>
+      <div class="empty" id="g-empty">O espectrograma aparece aqui enquanto gravas. Graves em baixo, agudos em cima.</div>
+    </div>
+    <div class="meta-line"><span id="g-mode"></span><span id="g-score"></span></div>
+    <div class="rec-row">
+      <button class="rec-btn" id="g-rec" aria-pressed="false" aria-label="Gravar"><i></i></button>
+      <div class="rec-info">
+        <strong id="g-elapsed">0,0 s</strong>
+        <span class="hint" id="g-rec-hint">Toca para gravar (máx. 60 s)</span>
+      </div>
+    </div>
+    <button class="btn mark-btn" id="g-mark" aria-pressed="false" disabled>Toca quando o moinho começar</button>
+    <p class="hint">Marcar o início e o fim é opcional, mas torna a aprendizagem mais rigorosa.</p>
+    <p class="err" id="g-err" hidden></p>
+  </section>
+
+  <!-- ===================== GRAVAÇÕES -->
+  <section class="view" id="v-lista" hidden>
+    <div class="card">
+      <h3>Impressão digital do moinho</h3>
+      <p class="hint" id="fp-status"></p>
+      <canvas class="fp-chart" id="fp-chart"></canvas>
+      <div class="legend">
+        <span><i style="background:var(--accent)"></i>com café</span>
+        <span><i style="background:var(--vazio)"></i>em vazio</span>
+        <span><i style="background:var(--muted)"></i>fundo</span>
+      </div>
+      <button class="btn small" id="fp-rebuild">Recalcular</button>
+    </div>
+    <div class="card">
+      <h3>Enviar para análise</h3>
+      <p class="hint" id="send-status"></p>
+      <progress id="send-prog" max="1" value="0" hidden></progress>
+      <button class="btn primary" id="send-btn">Enviar gravações</button>
+    </div>
+    <h2>Gravações</h2>
+    <ul class="recs" id="rec-list"></ul>
+    <p class="hint" id="rec-empty" hidden>Ainda não há gravações. Usa o separador Gravar, ou faz uma medição.</p>
+  </section>
+
+  <!-- ===================== DEFINIÇÕES -->
+  <section class="view" id="v-defs" hidden>
+    <div class="card">
+      <h3>Envio para o GitHub</h3>
+      <p class="hint">As gravações vão para o teu repositório privado, onde o Claude as pode analisar.</p>
+      <label class="field">Utilizador GitHub
+        <input type="text" id="d-owner" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="o-teu-utilizador">
+      </label>
+      <label class="field">Repositório de dados
+        <input type="text" id="d-repo" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+      <label class="field">Token de acesso
+        <input type="password" id="d-token" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…">
+      </label>
+      <div class="row">
+        <button class="btn" id="d-save">Guardar</button>
+        <button class="btn" id="d-test">Testar ligação</button>
+      </div>
+      <p class="hint" id="d-test-out"></p>
+      <details>
+        <summary class="hint">Como criar o token (uma vez)</summary>
+        <ol class="steps" style="margin-top:8px">
+          <li>Abre <a id="d-token-link" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com › criar token</a>.</li>
+          <li>Em <b>Token name</b> escreve “Cronómetro do Moinho”. Em <b>Expiration</b> escolhe 90 dias ou mais.</li>
+          <li>Em <b>Repository access</b> escolhe <b>Only select repositories</b> e só o repositório de dados.</li>
+          <li>Em <b>Permissions</b> › <b>Repository permissions</b> › <b>Contents</b>, escolhe <b>Read and write</b>.</li>
+          <li>Carrega em <b>Generate token</b>, copia e cola acima. Fica guardado só neste telemóvel.</li>
+        </ol>
+      </details>
+    </div>
+    <div class="card">
+      <h3>Microfone</h3>
+      <label class="check"><input type="checkbox" id="d-raw" checked>
+        <span>Desligar o processamento de voz do telemóvel (recomendado). Esse processamento apaga sons contínuos como o do moinho.</span></label>
+      <label class="check"><input type="checkbox" id="d-keep" checked>
+        <span>Guardar o áudio de cada medição, para poder ser enviado e analisado.</span></label>
+    </div>
+    <div class="card">
+      <h3>Diagnóstico</h3>
+      <div class="diag" id="d-diag"></div>
+    </div>
+  </section>
+</div>
+
+<nav class="tabs" aria-label="Secções">
+  <div class="in">
+    <button data-view="v-crono" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 13.5V9.5M10 2.5h4M18.5 6.5l1.5-1.5"/></svg>
+      Cronómetro</button>
+    <button data-view="v-gravar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.6" fill="currentColor" stroke="none"/></svg>
+      Gravar</button>
+    <button data-view="v-lista">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/></svg>
+      Gravações</button>
+    <button data-view="v-defs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+      Definições</button>
+  </div>
+</nav>
+<div class="toast" id="toast" role="status" hidden></div>
+<script type="module" src="app.js?v=0.1.0"></script>
+</body>
+</html>

@@ -1,0 +1,477 @@
+// dsp.js — processamento de sinal do Cronómetro do Moinho.
+// Sem DOM: corre igual no browser e em Node (para analisar as gravações offline).
+
+export const FFT_SIZE = 2048;   // ~43 ms a 48 kHz
+export const HOP = 1024;        // ~21 ms entre análises
+export const N_BANDS = 48;      // bandas em escala mel
+export const F_LO = 80;
+export const F_HI = 16000;
+const LEVEL_LO = 200;           // nível global medido entre 200 Hz e 12 kHz
+const LEVEL_HI = 12000;
+
+const mel = (f) => 2595 * Math.log10(1 + f / 700);
+const imel = (m) => 700 * (Math.pow(10, m / 2595) - 1);
+
+// ---------------------------------------------------------------- FFT radix-2
+export class FFT {
+  constructor(n) {
+    this.n = n;
+    const bits = Math.round(Math.log2(n));
+    this.rev = new Uint32Array(n);
+    for (let i = 0; i < n; i++) {
+      let r = 0, x = i;
+      for (let b = 0; b < bits; b++) { r = (r << 1) | (x & 1); x >>= 1; }
+      this.rev[i] = r;
+    }
+    this.cos = new Float64Array(n / 2);
+    this.sin = new Float64Array(n / 2);
+    for (let i = 0; i < n / 2; i++) {
+      this.cos[i] = Math.cos((-2 * Math.PI * i) / n);
+      this.sin[i] = Math.sin((-2 * Math.PI * i) / n);
+    }
+  }
+  transform(re, im) {
+    const n = this.n, rev = this.rev;
+    for (let i = 0; i < n; i++) {
+      const j = rev[i];
+      if (j > i) {
+        let t = re[i]; re[i] = re[j]; re[j] = t;
+        t = im[i]; im[i] = im[j]; im[j] = t;
+      }
+    }
+    for (let size = 2; size <= n; size <<= 1) {
+      const half = size >> 1, step = n / size;
+      for (let start = 0; start < n; start += size) {
+        for (let k = 0; k < half; k++) {
+          const wr = this.cos[k * step], wi = this.sin[k * step];
+          const a = start + k, b = a + half;
+          const xr = re[b] * wr - im[b] * wi;
+          const xi = re[b] * wi + im[b] * wr;
+          re[b] = re[a] - xr; im[b] = im[a] - xi;
+          re[a] += xr; im[a] += xi;
+        }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- análise por janela
+export class Analyzer {
+  constructor(sampleRate) {
+    this.sr = sampleRate;
+    this.fft = new FFT(FFT_SIZE);
+    this.nBins = FFT_SIZE / 2;
+    this.binHz = sampleRate / FFT_SIZE;
+    this.re = new Float64Array(FFT_SIZE);
+    this.im = new Float64Array(FFT_SIZE);
+    this.pw = new Float64Array(this.nBins);
+    this.win = new Float64Array(FFT_SIZE);
+    let s = 0;
+    for (let i = 0; i < FFT_SIZE; i++) {
+      this.win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / FFT_SIZE);
+      s += this.win[i];
+    }
+    // normalização: uma sinusoide de amplitude 1 dá 0 dB
+    this.norm = 1 / Math.pow(s / 2, 2);
+
+    const fHi = Math.min(F_HI, sampleRate / 2 * 0.98);
+    const mlo = mel(F_LO), mhi = mel(fHi);
+    this.edges = [];
+    for (let b = 0; b <= N_BANDS; b++) this.edges.push(imel(mlo + ((mhi - mlo) * b) / N_BANDS));
+    this.bandK0 = new Int32Array(N_BANDS);
+    this.bandK1 = new Int32Array(N_BANDS);
+    this.centers = new Float64Array(N_BANDS);
+    for (let b = 0; b < N_BANDS; b++) {
+      const lo = this.edges[b], hi = this.edges[b + 1];
+      this.centers[b] = Math.sqrt(lo * hi);
+      let k0 = Math.ceil(lo / this.binHz), k1 = Math.ceil(hi / this.binHz) - 1;
+      if (k1 < k0) k0 = k1 = Math.round(this.centers[b] / this.binHz);
+      this.bandK0[b] = Math.max(1, k0);
+      this.bandK1[b] = Math.min(this.nBins - 1, Math.max(k0, k1));
+    }
+    this.levK0 = Math.ceil(LEVEL_LO / this.binHz);
+    this.levK1 = Math.min(this.nBins - 1, Math.floor(LEVEL_HI / this.binHz));
+  }
+
+  // Analisa FFT_SIZE amostras a partir de `off`. Devolve dB por bin, por banda e o nível global.
+  frame(x, off = 0, wantSpec = true) {
+    const N = FFT_SIZE, re = this.re, im = this.im, w = this.win, pw = this.pw;
+    const len = x.length;
+    for (let i = 0; i < N; i++) {
+      const j = off + i;
+      re[i] = j < len ? x[j] * w[i] : 0;
+      im[i] = 0;
+    }
+    this.fft.transform(re, im);
+    const nb = this.nBins, norm = this.norm;
+    const spec = wantSpec ? new Float32Array(nb) : null;
+    for (let k = 0; k < nb; k++) {
+      const p = (re[k] * re[k] + im[k] * im[k]) * norm;
+      pw[k] = p;
+      if (spec) spec[k] = 10 * Math.log10(p + 1e-14);
+    }
+    const bands = new Float32Array(N_BANDS);
+    for (let b = 0; b < N_BANDS; b++) {
+      let acc = 0;
+      const k0 = this.bandK0[b], k1 = this.bandK1[b];
+      for (let k = k0; k <= k1; k++) acc += pw[k];
+      bands[b] = 10 * Math.log10(acc / (k1 - k0 + 1) + 1e-14);
+    }
+    let lev = 0;
+    for (let k = this.levK0; k <= this.levK1; k++) lev += pw[k];
+    return { spec, bands, level: 10 * Math.log10(lev + 1e-14) };
+  }
+}
+
+// Analisa um sinal completo (para gravações guardadas).
+export function analyzeSamples(samples, sampleRate, { spec = false } = {}) {
+  const an = new Analyzer(sampleRate);
+  const frames = [];
+  for (let off = 0; off + FFT_SIZE <= samples.length; off += HOP) frames.push(an.frame(samples, off, spec));
+  return { frames, hopSec: HOP / sampleRate, sampleRate, centers: Array.from(an.centers) };
+}
+
+export const frameTime = (i, sr) => (i * HOP + FFT_SIZE / 2) / sr;
+
+// ---------------------------------------------------------------- utilitários
+export function percentile(arr, p) {
+  if (!arr.length) return NaN;
+  const a = Float64Array.from(arr).sort();
+  const idx = Math.min(a.length - 1, Math.max(0, (p / 100) * (a.length - 1)));
+  const lo = Math.floor(idx), hi = Math.ceil(idx);
+  return a[lo] + (a[hi] - a[lo]) * (idx - lo);
+}
+export const median = (arr) => percentile(arr, 50);
+const r2 = (v) => Math.round(v * 100) / 100;
+
+// ---------------------------------------------------------------- segmentação de gravações
+// Devolve, para cada janela, 1 = moinho, 0 = fundo, -1 = incerto (fronteiras, outros sons).
+export function grindMask(frames, sr, marks) {
+  const hop = HOP / sr;
+  const n = frames.length;
+  const mask = new Int8Array(n).fill(-1);
+  if (marks && marks.length) {
+    for (let i = 0; i < n; i++) {
+      const t = frameTime(i, sr);
+      let inside = false, near = false;
+      for (const [s, e] of marks) {
+        if (t >= s + 0.25 && t <= e - 0.25) inside = true;
+        if (t >= s - 0.5 && t <= e + 0.5) near = true;
+      }
+      mask[i] = inside ? 1 : near ? -1 : 0;
+    }
+    return { mask, auto: false };
+  }
+  // Sem marcas: o moinho é o troço contínuo mais longo bem acima do fundo.
+  const lev = frames.map((f) => f.level);
+  const thr = percentile(lev, 10) + 10;
+  const above = lev.map((l) => l >= thr);
+  const bridge = Math.round(0.3 / hop);
+  let best = [0, -1], runS = -1, lastA = -1;
+  for (let i = 0; i <= n; i++) {
+    const a = i < n && above[i];
+    if (a) {
+      if (runS < 0 || i - lastA > bridge) {
+        if (runS >= 0 && lastA - runS > best[1] - best[0]) best = [runS, lastA];
+        runS = i;
+      }
+      lastA = i;
+    }
+  }
+  if (runS >= 0 && lastA - runS > best[1] - best[0]) best = [runS, lastA];
+  const shrink = Math.round(0.3 / hop), pad = Math.round(0.5 / hop);
+  const [s, e] = best;
+  const ok = e - s + 1 >= Math.round(1.0 / hop);
+  for (let i = 0; i < n; i++) {
+    if (ok && i >= s + shrink && i <= e - shrink) mask[i] = 1;
+    else if (!above[i] && (!ok || i < s - pad || i > e + pad)) mask[i] = 0;
+    else mask[i] = -1;
+  }
+  return { mask, auto: true };
+}
+
+// ---------------------------------------------------------------- impressão digital
+// items: [{ label, frames, sampleRate, marks }]
+export function buildFingerprint(items) {
+  const G = { cafe: [], vazio: [] };
+  const recs = { cafe: 0, vazio: 0 };
+  const secs = { cafe: 0, vazio: 0 };
+  const BG = [];
+  const all = [];
+  let centers = null;
+  for (const it of items) {
+    if (!centers) centers = new Analyzer(it.sampleRate).centers;
+    for (const f of it.frames) all.push(f.bands);
+    if (it.label === 'cafe' || it.label === 'vazio') {
+      const { mask } = grindMask(it.frames, it.sampleRate, it.marks);
+      let used = 0;
+      it.frames.forEach((f, i) => {
+        if (mask[i] === 1) { G[it.label].push(f.bands); used++; secs[it.label] += HOP / it.sampleRate; }
+        else if (mask[i] === 0) BG.push(f.bands);
+      });
+      if (used) recs[it.label]++;
+    } else if (it.label === 'ruido') {
+      for (const f of it.frames) BG.push(f.bands);
+    }
+  }
+  if (!centers) return null;
+  const col = (rows, k) => rows.map((r) => r[k]);
+  const bg = [];
+  for (let k = 0; k < N_BANDS; k++) bg.push(BG.length >= 20 ? median(col(BG, k)) : percentile(col(all, k), 10));
+
+  const classes = {};
+  for (const c of ['cafe', 'vazio']) {
+    const rows = G[c];
+    if (rows.length < 40) continue; // menos de ~1 s de moinho: insuficiente
+    const mu = [], sd = [], tol = [];
+    for (let k = 0; k < N_BANDS; k++) {
+      const v = col(rows, k);
+      const m = v.reduce((a, b) => a + b, 0) / v.length;
+      const s = Math.sqrt(v.reduce((a, b) => a + (b - m) * (b - m), 0) / v.length);
+      mu.push(m); sd.push(s); tol.push(Math.min(12, Math.max(6, 2.5 * s)));
+    }
+    let charBands = [];
+    for (let k = 0; k < N_BANDS; k++) if (mu[k] - bg[k] >= 8 && centers[k] >= 120 && centers[k] <= 14000) charBands.push(k);
+    if (charBands.length < 4) {
+      charBands = [...Array(N_BANDS).keys()]
+        .filter((k) => mu[k] - bg[k] > 3)
+        .sort((a, b) => mu[b] - bg[b] - (mu[a] - bg[a]))
+        .slice(0, 8)
+        .sort((a, b) => a - b);
+    }
+    if (charBands.length < 3) continue;
+    classes[c] = { mu: mu.map(r2), sd: sd.map(r2), tol: tol.map(r2), charBands, nFrames: rows.length, nRecs: recs[c], sec: r2(secs[c]) };
+  }
+  if (!Object.keys(classes).length) return { v: 2, nBands: N_BANDS, centers: Array.from(centers).map(r2), bg: bg.map(r2), classes, union: [], createdAt: new Date().toISOString() };
+  const union = [...new Set(Object.values(classes).flatMap((c) => c.charBands))].sort((a, b) => a - b);
+  for (const [c, cl] of Object.entries(classes)) {
+    const negs = G[c].map((b) => shapeDeficit(b, cl.mu, union).neg);
+    cl.negOk = r2(Math.max(1.2, 1.5 * percentile(negs, 95)));
+  }
+  return { v: 2, nBands: N_BANDS, centers: Array.from(centers).map(r2), bg: bg.map(r2), classes, union, createdAt: new Date().toISOString() };
+}
+
+// Défice de forma: depois de alinhar o volume (mediana), quanto falta em média
+// face ao que o moinho produziria. Sons a mais (voz, rádio) quase não contam;
+// sons com outra forma (bomba, motor do grupo) deixam bandas em falta.
+export function shapeDeficit(bands, mu, union) {
+  const dev = union.map((k) => bands[k] - mu[k]);
+  const off = median(dev);
+  let neg = 0, abs = 0;
+  for (const d of dev) {
+    const x = d - off;
+    if (x < 0) neg -= x;
+    abs += Math.abs(x);
+  }
+  return { neg: neg / dev.length, abs: abs / dev.length };
+}
+
+export const fingerprintUsable = (fp) => !!(fp && fp.v === 2 && fp.nBands === N_BANDS && fp.classes && Object.keys(fp.classes).length);
+
+// ---------------------------------------------------------------- detetor
+export const PARAMS = {
+  minStartSec: 0.30,  // o som tem de durar isto para contar como arranque
+  maxGapSec: 0.60,    // falhas mais curtas do que isto não param o cronómetro
+  timeoutSec: 90,     // desiste se não ouvir o moinho
+  onThr: 0.70,        // presença mínima para ligar (modo calibrado)
+  offThr: 0.55,       // presença mínima para se manter ligado
+  basicOnDb: 12,      // modo básico: dB acima do fundo para ligar
+  basicOffDb: 8,      // modo básico: dB acima do fundo para se manter
+  classTau: 0.25,     // s, suavização café/vazio
+};
+
+export class Detector {
+  constructor(sampleRate, fingerprint = null, params = {}) {
+    this.p = { ...PARAMS, ...params };
+    this.sr = sampleRate;
+    this.hopSec = HOP / sampleRate;
+    this.fp = fingerprintUsable(fingerprint) ? fingerprint : null;
+    this.mode = this.fp ? 'calibrado' : 'basico';
+    this.i = -1;
+    this.state = 'escuta';
+    this.reason = null;
+    this.prevOn = false;
+    this.runStart = -1;
+    this.startFrame = -1;
+    this.endFrame = -1;
+    this.lastOn = -1;
+    this.frameOn = [];
+    this.frameCls = [];
+    this.frameDiff = [];
+    this.levels = [];
+    this.bg = null;
+    this.classDiff = 0;
+    this.alpha = 1 - Math.exp(-this.hopSec / this.p.classTau);
+    this.bgWin = Math.round(1.5 / this.hopSec);
+  }
+
+  scoreFp(bands) {
+    const fp = this.fp;
+    let best = 0;
+    const dist = {};
+    const detail = {};
+    for (const [key, c] of Object.entries(fp.classes)) {
+      let m = 0;
+      for (const k of c.charBands) if (bands[k] >= c.mu[k] - c.tol[k]) m++;
+      const presence = m / c.charBands.length;
+      const { neg, abs } = shapeDeficit(bands, c.mu, fp.union);
+      const shape = Math.min(1, Math.max(0, (2 * c.negOk - neg) / c.negOk));
+      const sc = presence * shape;
+      detail[key] = { presence, neg, shape, score: sc };
+      best = Math.max(best, sc);
+      dist[key] = abs;
+    }
+    let cls;
+    if (dist.cafe != null && dist.vazio != null) {
+      this.frameDiff.push(dist.cafe - dist.vazio);
+      this.classDiff += this.alpha * (dist.cafe - dist.vazio - this.classDiff);
+      cls = this.classDiff <= 0 ? 'cafe' : 'vazio';
+    } else {
+      cls = Object.keys(fp.classes)[0];
+    }
+    this.lastDetail = detail;
+    return { score: best, cls };
+  }
+
+  push(f) {
+    const i = ++this.i;
+    let score, on, cls = null;
+    if (this.fp) {
+      const r = this.scoreFp(f.bands);
+      score = r.score;
+      on = this.prevOn ? score >= this.p.offThr : score >= this.p.onThr;
+      cls = r.cls;
+    } else {
+      if (this.state === 'escuta' && !this.prevOn) {
+        this.levels.push(f.level);
+        if (this.levels.length > this.bgWin) this.levels.shift();
+        this.bg = percentile(this.levels, 20);
+      }
+      if (this.levels.length < 8) { score = 0; on = false; }
+      else {
+        score = f.level - this.bg;
+        on = this.prevOn ? score >= this.p.basicOffDb : score >= this.p.basicOnDb;
+      }
+      cls = 'moinho';
+    }
+    this.prevOn = on;
+    this.frameOn.push(on);
+    this.frameCls.push(on ? cls : null);
+
+    if (this.state === 'escuta') {
+      if (on) {
+        if (this.runStart < 0) this.runStart = i;
+        if ((i - this.runStart + 1) * this.hopSec >= this.p.minStartSec) {
+          this.state = 'moer';
+          this.startFrame = this.runStart;
+          this.lastOn = i;
+        }
+      } else this.runStart = -1;
+      if (this.state === 'escuta' && frameTime(i, this.sr) > this.p.timeoutSec) {
+        this.state = 'fim';
+        this.reason = 'sem-moinho';
+      }
+    } else if (this.state === 'moer') {
+      if (on) this.lastOn = i;
+      else if ((i - this.lastOn) * this.hopSec > this.p.maxGapSec) {
+        this.state = 'fim';
+        this.endFrame = this.lastOn;
+        this.reason = 'ok';
+      }
+    }
+    return { i, t: frameTime(i, this.sr), score, on, cls: on ? cls : null, state: this.state };
+  }
+
+  elapsed() {
+    if (this.startFrame < 0) return 0;
+    return (this.lastOn - this.startFrame + 1) * this.hopSec;
+  }
+
+  result() {
+    if (this.startFrame < 0) return { detected: false, mode: this.mode, reason: this.reason || 'interrompido' };
+    const end = this.endFrame >= 0 ? this.endFrame : this.lastOn;
+    const counts = { cafe: 0, vazio: 0, moinho: 0 };
+    if (this.frameDiff.length) {
+      // café ou vazio: média centrada de ±0,2 s da diferença de forma (sem atraso)
+      const w = Math.max(1, Math.round(0.2 / this.hopSec));
+      const fd = this.frameDiff;
+      for (let i = this.startFrame; i <= end; i++) {
+        let s = 0, n = 0;
+        for (let q = Math.max(0, i - w); q <= Math.min(fd.length - 1, i + w); q++) { s += fd[q]; n++; }
+        counts[s / n <= 0 ? 'cafe' : 'vazio']++;
+      }
+    } else {
+      let last = null;
+      for (let i = this.startFrame; i <= end; i++) {
+        const c = this.frameCls[i] || last || 'moinho';
+        counts[c]++;
+        last = c;
+      }
+    }
+    const h = this.hopSec;
+    return {
+      detected: true,
+      complete: this.endFrame >= 0,
+      mode: this.mode,
+      reason: this.reason || 'interrompido',
+      startSec: r2(frameTime(this.startFrame, this.sr) - h / 2),
+      endSec: r2(frameTime(end, this.sr) + h / 2),
+      totalSec: Math.round((end - this.startFrame + 1) * h * 1000) / 1000,
+      cafeSec: Math.round(counts.cafe * h * 1000) / 1000,
+      vazioSec: Math.round(counts.vazio * h * 1000) / 1000,
+    };
+  }
+}
+
+// Corre o detetor sobre uma gravação inteira (avaliação offline).
+export function detectOffline(frames, sampleRate, fingerprint, params) {
+  const d = new Detector(sampleRate, fingerprint, params);
+  for (const f of frames) {
+    d.push(f);
+    if (d.state === 'fim') break;
+  }
+  return { result: d.result(), frameOn: d.frameOn, frameCls: d.frameCls };
+}
+
+// ---------------------------------------------------------------- WAV
+export function encodeWav(samples, sampleRate) {
+  const n = samples.length;
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return buf;
+}
+
+export function decodeWav(buf) {
+  const v = new DataView(buf);
+  const tag = (o) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('Não é um ficheiro WAV');
+  let o = 12, fmt = null;
+  while (o + 8 <= v.byteLength) {
+    const id = tag(o), size = v.getUint32(o + 4, true), body = o + 8;
+    if (id === 'fmt ') {
+      fmt = { format: v.getUint16(body, true), ch: v.getUint16(body + 2, true), sr: v.getUint32(body + 4, true), bits: v.getUint16(body + 14, true) };
+    } else if (id === 'data' && fmt) {
+      const bytes = fmt.bits / 8, frames = Math.floor(Math.min(size, v.byteLength - body) / (bytes * fmt.ch));
+      const out = new Float32Array(frames);
+      for (let i = 0; i < frames; i++) {
+        const p = body + i * bytes * fmt.ch;
+        if (fmt.format === 3 && fmt.bits === 32) out[i] = v.getFloat32(p, true);
+        else if (fmt.bits === 16) out[i] = v.getInt16(p, true) / 32768;
+        else if (fmt.bits === 24) { const x = (v.getUint8(p) | (v.getUint8(p + 1) << 8) | (v.getInt8(p + 2) << 16)); out[i] = x / 8388608; }
+        else if (fmt.bits === 32) out[i] = v.getInt32(p, true) / 2147483648;
+      }
+      return { samples: out, sampleRate: fmt.sr };
+    }
+    o = body + size + (size & 1);
+  }
+  throw new Error('WAV sem dados');
+}
