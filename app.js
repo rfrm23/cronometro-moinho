@@ -1,7 +1,7 @@
 // app.js — interface do Cronómetro do Moinho.
-import * as D from './dsp.js?v=0.1.0';
+import * as D from './dsp.js?v=0.2.0';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (Number.isFinite(x) ? x.toFixed(d).replace('.', ',') : '–');
 const fmtS = (x, d = 2) => `${fmt(x, d)} s`;
@@ -416,17 +416,21 @@ async function askPersist() {
 const scopeC = new Scope($('c-spec'), $('c-axis'), $('c-empty'));
 const crono = { live: null, finishing: false, endAt: 0, recId: null, lastR: null, raf: 0 };
 
+const PILL_CLS = { cafe: ['cafe', 'A moer · com café'], vazio: ['vazio', 'A moer · em vazio'], moinho: ['moinho', 'A moer'] };
+
 function cronoUi() {
   crono.raf = 0;
   const live = crono.live;
-  if (!live || !live.det) return;
+  if (!live || !live.det || crono.shown) return;
   const r = crono.lastR, det = live.det;
-  if (det.state === 'escuta') setPill('escuta', 'À escuta… carrega no botão do café');
-  else if (det.state === 'moer' || (det.state === 'fim' && det.reason === 'ok')) {
-    const cls = det.state === 'moer' ? (r?.cls || det.frameCls.slice(-30).filter(Boolean).pop() || 'moinho') : null;
-    if (det.state === 'moer') setPill(cls === 'vazio' ? 'vazio' : cls === 'cafe' ? 'cafe' : 'moinho', cls === 'vazio' ? 'A moer · em vazio' : cls === 'cafe' ? 'A moer · com café' : 'A moer');
-    else setPill('fim', 'O moinho parou');
+  if (det.state === 'moer' || det.pending()) {
+    // mostra "a moer" logo que o som aparece; a confirmação (0,2 s) corre por trás
+    const cls = r?.cls || det.frameCls.slice(-30).filter(Boolean).pop() || 'moinho';
+    setPill(...(PILL_CLS[cls] || PILL_CLS.moinho));
     $('c-time').firstChild.nodeValue = fmt(det.elapsed(), 2);
+  } else if (det.state === 'escuta') {
+    setPill('escuta', 'À escuta… carrega no botão do café');
+    $('c-time').firstChild.nodeValue = '0,00';
   }
   $('c-score').textContent = scoreText(r, det);
 }
@@ -437,14 +441,39 @@ function onCronoFrame(f, r, live) {
   if (!crono.raf) crono.raf = requestAnimationFrame(cronoUi);
   if (r.state === 'fim' && !crono.finishing) {
     crono.finishing = true;
-    crono.endAt = live.n + (live.det.reason === 'ok' ? live.sr * 2.5 : 0);
+    if (live.det.reason === 'ok') {
+      // resultado no ecrã já; continua a gravar 1,5 s em fundo (dados para afinar)
+      showResult(live.det.result(), live.det.mode);
+      crono.endAt = live.n + live.sr * 1.5;
+      const b = $('c-arm');
+      b.textContent = 'A guardar…';
+      b.disabled = true;
+    } else crono.endAt = live.n;
   }
   if ((crono.finishing && live.n >= crono.endAt) || live.seconds() > 150) finishTimer();
+}
+
+function showResult(res, mode, interrupted = false) {
+  crono.shown = true;
+  if (res.detected) {
+    $('c-time').firstChild.nodeValue = fmt(res.totalSec, 2);
+    if (mode === 'calibrado') {
+      $('c-cafe').textContent = fmtS(res.cafeSec);
+      $('c-vazio').textContent = fmtS(res.vazioSec);
+      $('c-split').hidden = false;
+    }
+    const ranOut = res.vazioSec > 0.3 && res.cafeSec > 0.3;
+    setPill('fim', interrupted ? 'Interrompido' : ranOut ? 'Terminado · o café acabou a meio' : res.vazioSec > 0.3 && res.cafeSec <= 0.3 ? 'Terminado · moeu em vazio' : 'Terminado');
+  } else {
+    setPill('erro', interrupted ? 'Interrompido' : 'Não ouvi o moinho');
+    showErr('c-err', interrupted ? '' : 'Se o moinho trabalhou, grava alguns exemplos no separador Gravar para a app aprender o som dele.');
+  }
 }
 
 function resetArm(text = 'Armar') {
   const b = $('c-arm');
   b.textContent = text;
+  b.disabled = false;
   b.classList.add('primary');
 }
 
@@ -460,6 +489,7 @@ async function armToggle() {
   const live = new Live(onCronoFrame, fp);
   crono.live = live;
   crono.finishing = false;
+  crono.shown = false;
   crono.recId = null;
   lockTabs(true);
   const b = $('c-arm');
@@ -500,21 +530,10 @@ async function finishTimer(interrupted = false) {
   lockTabs(false);
   resetArm('Armar de novo');
   if (!live.det) { setPill('erro', 'Não chegou som do microfone'); return; }
+  // o resultado não muda com os 1,5 s gravados a mais (o detetor já tinha terminado)
   const res = live.det.result();
   if (interrupted) res.reason = 'interrompido';
-  if (res.detected) {
-    $('c-time').firstChild.nodeValue = fmt(res.totalSec, 2);
-    if (live.det.mode === 'calibrado') {
-      $('c-cafe').textContent = fmtS(res.cafeSec);
-      $('c-vazio').textContent = fmtS(res.vazioSec);
-      $('c-split').hidden = false;
-    }
-    const ranOut = res.vazioSec > 0.3 && res.cafeSec > 0.3;
-    setPill('fim', interrupted ? 'Interrompido' : ranOut ? 'Terminado · o café acabou a meio' : res.vazioSec > 0.3 && res.cafeSec <= 0.3 ? 'Terminado · moeu em vazio' : 'Terminado');
-  } else {
-    setPill('erro', interrupted ? 'Interrompido' : 'Não ouvi o moinho');
-    showErr('c-err', interrupted ? '' : 'Se o moinho trabalhou, grava alguns exemplos no separador Gravar para a app aprender o som dele.');
-  }
+  if (!crono.shown || interrupted) showResult(res, live.det.mode, interrupted);
   const rec = makeRec(live, 'medicao', { detection: res, mode: live.det.mode });
   if (!defs.keepAudio) rec.wav = null;
   try {

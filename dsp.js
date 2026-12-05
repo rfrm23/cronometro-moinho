@@ -270,14 +270,19 @@ export const fingerprintUsable = (fp) => !!(fp && fp.v === 2 && fp.nBands === N_
 
 // ---------------------------------------------------------------- detetor
 export const PARAMS = {
-  minStartSec: 0.30,  // o som tem de durar isto para contar como arranque
-  maxGapSec: 0.60,    // falhas mais curtas do que isto não param o cronómetro
+  smoothSec: 0.12,    // média móvel da semelhança: o moinho é estável, o ruído oscila
+  rawThr: 0.5,        // semelhança instantânea que marca o fim real
+  backThr: 0.25,      // ao confirmar, recua o início enquanto a semelhança estiver acima disto
+  backMaxSec: 0.4,    // ... até este máximo (o motor demora um pouco a ganhar velocidade)
+  backDb: 10,         // ... e só por janelas com volume a menos de 10 dB do moinho (não recua pelo ruído)
+  onThr: 0.90,        // semelhança média para ligar (modo calibrado)
+  offThr: 0.70,       // semelhança média para se manter ligado
+  minStartSec: 0.20,  // tempo ligado para confirmar o arranque
+  maxGapSec: 0.20,    // tempo desligado para confirmar a paragem
   timeoutSec: 90,     // desiste se não ouvir o moinho
-  onThr: 0.70,        // presença mínima para ligar (modo calibrado)
-  offThr: 0.55,       // presença mínima para se manter ligado
   basicOnDb: 12,      // modo básico: dB acima do fundo para ligar
   basicOffDb: 8,      // modo básico: dB acima do fundo para se manter
-  classTau: 0.25,     // s, suavização café/vazio
+  classTau: 0.25,     // s, suavização café/vazio no ecrã
 };
 
 export class Detector {
@@ -303,6 +308,12 @@ export class Detector {
     this.classDiff = 0;
     this.alpha = 1 - Math.exp(-this.hopSec / this.p.classTau);
     this.bgWin = Math.round(1.5 / this.hopSec);
+    this.raw = [];        // semelhança instantânea por janela
+    this.sum = 0;
+    this.N = this.fp ? Math.max(1, Math.round(this.p.smoothSec / this.hopSec)) : 1;
+    this.lastHigh = -1;   // última janela com semelhança instantânea alta
+    this.provStart = -1;  // início provisório, antes de confirmar
+    this.lv = [];         // volume por janela
   }
 
   scoreFp(bands) {
@@ -335,10 +346,14 @@ export class Detector {
 
   push(f) {
     const i = ++this.i;
-    let score, on, cls = null;
+    let score, raw, on, cls = null;
     if (this.fp) {
       const r = this.scoreFp(f.bands);
-      score = r.score;
+      raw = r.score;
+      this.raw.push(raw);
+      this.sum += raw;
+      if (this.raw.length > this.N) this.sum -= this.raw[this.raw.length - 1 - this.N];
+      score = this.sum / Math.min(this.N, this.raw.length);
       on = this.prevOn ? score >= this.p.offThr : score >= this.p.onThr;
       cls = r.cls;
     } else {
@@ -352,44 +367,66 @@ export class Detector {
         score = f.level - this.bg;
         on = this.prevOn ? score >= this.p.basicOffDb : score >= this.p.basicOnDb;
       }
+      raw = on ? 1 : 0;
+      this.raw.push(raw);
       cls = 'moinho';
     }
     this.prevOn = on;
     this.frameOn.push(on);
     this.frameCls.push(on ? cls : null);
+    this.lv.push(f.level);
+    const high = raw >= this.p.rawThr;
 
     if (this.state === 'escuta') {
       if (on) {
-        if (this.runStart < 0) this.runStart = i;
+        if (this.runStart < 0) {
+          this.runStart = i;
+          // recua até ao instante real em que o som começou (compensa a média móvel e o arranque do motor)
+          let j = i;
+          const lim = i - Math.round(this.p.backMaxSec / this.hopSec);
+          const minLv = f.level - this.p.backDb;
+          while (j - 1 >= 0 && j - 1 >= lim && this.raw[j - 1] >= this.p.backThr && this.lv[j - 1] >= minLv) j--;
+          this.provStart = j;
+        }
+        if (high) this.lastHigh = i;
         if ((i - this.runStart + 1) * this.hopSec >= this.p.minStartSec) {
           this.state = 'moer';
-          this.startFrame = this.runStart;
+          this.startFrame = this.provStart;
           this.lastOn = i;
+          if (this.lastHigh < this.startFrame) this.lastHigh = i;
         }
-      } else this.runStart = -1;
+      } else { this.runStart = -1; this.provStart = -1; }
       if (this.state === 'escuta' && frameTime(i, this.sr) > this.p.timeoutSec) {
         this.state = 'fim';
         this.reason = 'sem-moinho';
       }
     } else if (this.state === 'moer') {
-      if (on) this.lastOn = i;
-      else if ((i - this.lastOn) * this.hopSec > this.p.maxGapSec) {
+      if (on) {
+        this.lastOn = i;
+        if (high) this.lastHigh = i;
+      } else if ((i - this.lastOn) * this.hopSec > this.p.maxGapSec) {
         this.state = 'fim';
-        this.endFrame = this.lastOn;
+        // o fim é a última janela com semelhança alta (a média móvel fica ligada um pouco mais)
+        this.endFrame = Math.max(this.startFrame, this.lastHigh);
         this.reason = 'ok';
       }
     }
-    return { i, t: frameTime(i, this.sr), score, on, cls: on ? cls : null, state: this.state };
+    return { i, t: frameTime(i, this.sr), score, raw, on, cls: on ? cls : null, state: this.state };
   }
 
+  // Arranque ainda por confirmar (o ecrã já pode mostrar "a moer").
+  pending() { return this.state === 'escuta' && this.runStart >= 0; }
+
   elapsed() {
+    if (this.pending()) return (this.i - this.provStart + 1) * this.hopSec;
     if (this.startFrame < 0) return 0;
-    return (this.lastOn - this.startFrame + 1) * this.hopSec;
+    const end = this.endFrame >= 0 ? this.endFrame : Math.max(this.startFrame, this.lastHigh);
+    return (end - this.startFrame + 1) * this.hopSec;
   }
 
   result() {
     if (this.startFrame < 0) return { detected: false, mode: this.mode, reason: this.reason || 'interrompido' };
-    const end = this.endFrame >= 0 ? this.endFrame : this.lastOn;
+    const end = this.endFrame >= 0 ? this.endFrame : Math.max(this.startFrame, this.lastHigh);
     const counts = { cafe: 0, vazio: 0, moinho: 0 };
     if (this.frameDiff.length) {
       // café ou vazio: média centrada de ±0,2 s da diferença de forma (sem atraso)
