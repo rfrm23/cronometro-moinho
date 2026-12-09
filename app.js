@@ -1,7 +1,7 @@
 // app.js — interface do Cronómetro do Moinho.
-import * as D from './dsp.js?v=0.2.0';
+import * as D from './dsp.js?v=0.3.0';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (Number.isFinite(x) ? x.toFixed(d).replace('.', ',') : '–');
 const fmtS = (x, d = 2) => `${fmt(x, d)} s`;
@@ -429,7 +429,8 @@ function cronoUi() {
     setPill(...(PILL_CLS[cls] || PILL_CLS.moinho));
     $('c-time').firstChild.nodeValue = fmt(det.elapsed(), 2);
   } else if (det.state === 'escuta') {
-    setPill('escuta', 'À escuta… carrega no botão do café');
+    const ig = det.ignored?.at(-1);
+    setPill('escuta', ig ? `À escuta… ignorei um som curto (${fmtS(ig.totalSec, 1)})` : 'À escuta… carrega no botão do café');
     $('c-time').firstChild.nodeValue = '0,00';
   }
   $('c-score').textContent = scoreText(r, det);
@@ -541,11 +542,24 @@ async function finishTimer(interrupted = false) {
     crono.recId = rec.id;
     $('c-manual').value = '';
     $('c-note').value = '';
+    document.querySelectorAll('#c-verdict input').forEach((i) => { i.checked = false; });
     $('c-after').hidden = false;
     askPersist();
   } catch (e) {
     showErr('c-err', `Não consegui guardar a medição: ${e?.message || e}`);
   }
+  renderHistory();
+}
+
+const VERDICTS = { certo: 'certa', parou_cedo: 'parou antes do moinho', parou_tarde: 'continuou depois do moinho', comecou_cedo: 'começou antes do moinho', nao_moinho: 'não era o moinho' };
+async function saveVerdict(v) {
+  if (!crono.recId) return;
+  const rec = await idb.get(crono.recId);
+  if (!rec) return;
+  rec.verdict = v;
+  rec.sent = false;
+  await idb.put(rec);
+  toast(v === 'certo' ? 'Obrigado! Marcada como certa' : 'Obrigado! Marcada como errada');
   renderHistory();
 }
 
@@ -586,6 +600,7 @@ async function renderHistory() {
       if (r.mode === 'calibrado') parts.push(`café ${fmtS(det.cafeSec)} · vazio ${fmtS(det.vazioSec)}`);
       else parts.push('modo básico');
       if (r.manualSec != null) parts.push(`manual ${fmtS(r.manualSec)}`);
+      if (r.verdict) parts.push(r.verdict === 'certo' ? '✓ certa' : `✗ ${VERDICTS[r.verdict] || 'errada'}`);
       if (r.note) parts.push(r.note);
       s.textContent = parts.join(' · ');
     } else {
@@ -844,6 +859,7 @@ async function fillRecBody(body, r, li) {
   if (r.marks?.length) add('Marcado', r.marks.map(([s, e]) => `${fmt(s, 1)}–${fmt(e, 1)} s (${fmt(e - s, 1)} s)`).join(', '));
   if (r.detection) add('Deteção', r.detection.detected ? `${fmtS(r.detection.totalSec)}${r.mode === 'calibrado' ? ` (café ${fmtS(r.detection.cafeSec)}, vazio ${fmtS(r.detection.vazioSec)})` : ''} · ${r.mode}` : 'não detetado');
   if (r.manualSec != null) add('Manual', fmtS(r.manualSec));
+  if (r.verdict) add('Avaliação', VERDICTS[r.verdict] || r.verdict);
   if (r.note) add('Nota', r.note);
   const micBits = [r.mic?.ctxRate && `${r.mic.ctxRate} Hz`, r.mic?.noiseSuppression === false ? 'sem supressão' : r.mic?.noiseSuppression ? 'com supressão' : null].filter(Boolean);
   if (micBits.length) add('Microfone', micBits.join(' · '));
@@ -1072,6 +1088,7 @@ function init() {
   }));
   $('c-arm').addEventListener('click', armToggle);
   $('c-save-manual').addEventListener('click', saveManual);
+  $('c-verdict').addEventListener('change', (e) => { if (e.target.name === 'verdict') saveVerdict(e.target.value); });
   $('g-rec').addEventListener('click', recToggle);
   $('g-mark').addEventListener('click', markToggle);
   $('fp-rebuild').addEventListener('click', async () => { $('fp-status').textContent = 'A calcular…'; await rebuildFp(); toast('Impressão digital recalculada'); });

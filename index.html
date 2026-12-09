@@ -271,8 +271,16 @@ nav.tabs button:disabled { opacity: .4; }
     <p class="err" id="c-err" hidden></p>
 
     <div class="card" id="c-after" hidden>
-      <h3>Comparar com o cronómetro manual</h3>
-      <p class="hint">Opcional. Se também cronometraste à mão, escreve o tempo: ajuda a afinar a deteção.</p>
+      <h3>A medição está certa?</h3>
+      <fieldset class="labels" id="c-verdict" style="margin-bottom:12px">
+        <legend class="hint" style="margin-bottom:6px">Opcional, mas é o que mais ajuda a afinar a deteção.</legend>
+        <label><input type="radio" name="verdict" value="certo"><span>Certa</span></label>
+        <label><input type="radio" name="verdict" value="parou_cedo"><span>Parou antes do moinho</span></label>
+        <label><input type="radio" name="verdict" value="parou_tarde"><span>Continuou depois do moinho</span></label>
+        <label><input type="radio" name="verdict" value="comecou_cedo"><span>Começou antes do moinho</span></label>
+        <label><input type="radio" name="verdict" value="nao_moinho"><span>Não era o moinho</span></label>
+      </fieldset>
+      <p class="hint">Se também cronometraste à mão, escreve o tempo.</p>
       <div class="row">
         <label class="field" style="flex:1 1 120px">Tempo manual (s)
           <input type="text" id="c-manual" inputmode="decimal" placeholder="ex.: 8,4" autocomplete="off">
@@ -397,6 +405,6 @@ nav.tabs button:disabled { opacity: .4; }
   </div>
 </nav>
 <div class="toast" id="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=0.2.0"></script>
+<script type="module" src="app.js?v=0.3.0"></script>
 </body>
 </html>

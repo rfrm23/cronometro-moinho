@@ -276,13 +276,16 @@ export const PARAMS = {
   backMaxSec: 0.4,    // ... até este máximo (o motor demora um pouco a ganhar velocidade)
   backDb: 10,         // ... e só por janelas com volume a menos de 10 dB do moinho (não recua pelo ruído)
   onThr: 0.90,        // semelhança média para ligar (modo calibrado)
-  offThr: 0.70,       // semelhança média para se manter ligado
+  offThr: 0.80,       // semelhança média para se manter ligado (o moinho fica perto de 1; uma chaleira oscila)
   minStartSec: 0.20,  // tempo ligado para confirmar o arranque
   maxGapSec: 0.20,    // tempo desligado para confirmar a paragem
   timeoutSec: 90,     // desiste se não ouvir o moinho
   basicOnDb: 12,      // modo básico: dB acima do fundo para ligar
   basicOffDb: 8,      // modo básico: dB acima do fundo para se manter
   classTau: 0.25,     // s, suavização café/vazio no ecrã
+  minGrindSec: 3.0,   // moagens mais curtas são outra coisa (tosse, porta): ignora e continua à escuta
+  holdPres: 0.9,      // a moer, um som mais alto por cima (tosse, porta) estraga a forma mas não tira as bandas do moinho:
+  holdMaxSec: 1.0,    // ... enquanto a presença se mantiver, aguenta até isto sem parar
 };
 
 export class Detector {
@@ -314,11 +317,13 @@ export class Detector {
     this.lastHigh = -1;   // última janela com semelhança instantânea alta
     this.provStart = -1;  // início provisório, antes de confirmar
     this.lv = [];         // volume por janela
+    this.ignored = [];    // sons curtos descartados ({ startSec, totalSec })
+    this.held = 0;        // janelas aguentadas por presença (som por cima do moinho)
   }
 
   scoreFp(bands) {
     const fp = this.fp;
-    let best = 0;
+    let best = 0, pres = 0;
     const dist = {};
     const detail = {};
     for (const [key, c] of Object.entries(fp.classes)) {
@@ -330,6 +335,7 @@ export class Detector {
       const sc = presence * shape;
       detail[key] = { presence, neg, shape, score: sc };
       best = Math.max(best, sc);
+      pres = Math.max(pres, presence);
       dist[key] = abs;
     }
     let cls;
@@ -341,7 +347,7 @@ export class Detector {
       cls = Object.keys(fp.classes)[0];
     }
     this.lastDetail = detail;
-    return { score: best, cls };
+    return { score: best, cls, pres };
   }
 
   push(f) {
@@ -355,6 +361,11 @@ export class Detector {
       if (this.raw.length > this.N) this.sum -= this.raw[this.raw.length - 1 - this.N];
       score = this.sum / Math.min(this.N, this.raw.length);
       on = this.prevOn ? score >= this.p.offThr : score >= this.p.onThr;
+      // a moer: se as bandas do moinho continuam lá, um som por cima não o pára (até holdMaxSec)
+      if (!on && this.state === 'moer' && r.pres >= this.p.holdPres && (i - this.lastHigh) * this.hopSec <= this.p.holdMaxSec) {
+        on = true;
+        this.held++;
+      }
       cls = r.cls;
     } else {
       if (this.state === 'escuta' && !this.prevOn) {
@@ -405,10 +416,19 @@ export class Detector {
         this.lastOn = i;
         if (high) this.lastHigh = i;
       } else if ((i - this.lastOn) * this.hopSec > this.p.maxGapSec) {
-        this.state = 'fim';
         // o fim é a última janela com semelhança alta (a média móvel fica ligada um pouco mais)
-        this.endFrame = Math.max(this.startFrame, this.lastHigh);
-        this.reason = 'ok';
+        const end = Math.max(this.startFrame, this.lastHigh);
+        const tot = (end - this.startFrame + 1) * this.hopSec;
+        if (tot < this.p.minGrindSec) {
+          // curto demais para ser o moinho: esquece e continua à escuta
+          this.ignored.push({ startSec: r2(frameTime(this.startFrame, this.sr)), totalSec: r2(tot) });
+          this.state = 'escuta';
+          this.startFrame = this.runStart = this.provStart = this.lastOn = this.lastHigh = -1;
+        } else {
+          this.state = 'fim';
+          this.endFrame = end;
+          this.reason = 'ok';
+        }
       }
     }
     return { i, t: frameTime(i, this.sr), score, raw, on, cls: on ? cls : null, state: this.state };
