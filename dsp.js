@@ -286,6 +286,7 @@ export const PARAMS = {
   minGrindSec: 3.0,   // moagens mais curtas são outra coisa (tosse, porta): ignora e continua à escuta
   holdPres: 0.9,      // a moer, um som mais alto por cima (tosse, porta) estraga a forma mas não tira as bandas do moinho:
   holdMaxSec: 1.0,    // ... enquanto a presença se mantiver, aguenta até isto sem parar
+  holdAfterSec: 2.0,  // ... mas só depois de ouvir o moinho estável durante isto (a bomba do enxaguamento dá impulsos curtos)
 };
 
 export class Detector {
@@ -319,6 +320,10 @@ export class Detector {
     this.lv = [];         // volume por janela
     this.ignored = [];    // sons curtos descartados ({ startSec, totalSec })
     this.held = 0;        // janelas aguentadas por presença (som por cima do moinho)
+    this.stableTot = 0;   // janelas com semelhança média alta (sem contar as aguentadas) desde o início provisório
+    this.pres = [];       // presença por janela (energia nas bandas do moinho)
+    this.ownStart = -1;   // início deste troço (sem a junção a um troço curto anterior)
+    this.lastIgnored = null; // último troço curto ignorado { start, end } (janelas)
   }
 
   scoreFp(bands) {
@@ -347,6 +352,7 @@ export class Detector {
       cls = Object.keys(fp.classes)[0];
     }
     this.lastDetail = detail;
+    this.lastPres = pres;
     return { score: best, cls, pres };
   }
 
@@ -361,8 +367,11 @@ export class Detector {
       if (this.raw.length > this.N) this.sum -= this.raw[this.raw.length - 1 - this.N];
       score = this.sum / Math.min(this.N, this.raw.length);
       on = this.prevOn ? score >= this.p.offThr : score >= this.p.onThr;
-      // a moer: se as bandas do moinho continuam lá, um som por cima não o pára (até holdMaxSec)
-      if (!on && this.state === 'moer' && r.pres >= this.p.holdPres && (i - this.lastHigh) * this.hopSec <= this.p.holdMaxSec) {
+      if (on && (this.state === 'moer' || this.runStart >= 0 || !this.prevOn)) this.stableTot++;
+      // a moer: se as bandas do moinho continuam lá, um som por cima não o pára (até holdMaxSec),
+      // desde que antes se tenha ouvido o moinho estável durante holdAfterSec
+      if (!on && this.state === 'moer' && r.pres >= this.p.holdPres && (i - this.lastHigh) * this.hopSec <= this.p.holdMaxSec
+        && this.stableTot * this.hopSec >= this.p.holdAfterSec) {
         on = true;
         this.held++;
       }
@@ -386,6 +395,7 @@ export class Detector {
     this.frameOn.push(on);
     this.frameCls.push(on ? cls : null);
     this.lv.push(f.level);
+    this.pres.push(this.fp ? this.lastPres : 0);
     const high = raw >= this.p.rawThr;
 
     if (this.state === 'escuta') {
@@ -402,11 +412,19 @@ export class Detector {
         if (high) this.lastHigh = i;
         if ((i - this.runStart + 1) * this.hopSec >= this.p.minStartSec) {
           this.state = 'moer';
-          this.startFrame = this.provStart;
+          this.startFrame = this.ownStart = this.provStart;
+          // Uma tosse no primeiro segundo parte a moagem em dois: se o troço curto anterior acabou
+          // há pouco e o intervalo não teve silêncio (as bandas do moinho continuaram lá), junta-os.
+          const lg = this.lastIgnored;
+          if (lg && (this.provStart - lg.end - 1) * this.hopSec <= this.p.holdMaxSec) {
+            let ok = true;
+            for (let j = lg.end + 1; j < this.provStart; j++) if (this.pres[j] < this.p.holdPres) { ok = false; break; }
+            if (ok) this.startFrame = lg.start;
+          }
           this.lastOn = i;
           if (this.lastHigh < this.startFrame) this.lastHigh = i;
         }
-      } else { this.runStart = -1; this.provStart = -1; }
+      } else { this.runStart = -1; this.provStart = -1; this.stableTot = 0; }
       if (this.state === 'escuta' && frameTime(i, this.sr) > this.p.timeoutSec) {
         this.state = 'fim';
         this.reason = 'sem-moinho';
@@ -418,12 +436,15 @@ export class Detector {
       } else if ((i - this.lastOn) * this.hopSec > this.p.maxGapSec) {
         // o fim é a última janela com semelhança alta (a média móvel fica ligada um pouco mais)
         const end = Math.max(this.startFrame, this.lastHigh);
-        const tot = (end - this.startFrame + 1) * this.hopSec;
+        // a duração mínima conta só este troço (assim impulsos curtos, como os da bomba, não se somam)
+        const tot = (end - this.ownStart + 1) * this.hopSec;
         if (tot < this.p.minGrindSec) {
+          this.lastIgnored = { start: this.ownStart, end };
           // curto demais para ser o moinho: esquece e continua à escuta
-          this.ignored.push({ startSec: r2(frameTime(this.startFrame, this.sr)), totalSec: r2(tot) });
+          this.ignored.push({ startSec: r2(frameTime(this.ownStart, this.sr)), totalSec: r2(tot) });
           this.state = 'escuta';
-          this.startFrame = this.runStart = this.provStart = this.lastOn = this.lastHigh = -1;
+          this.startFrame = this.ownStart = this.runStart = this.provStart = this.lastOn = this.lastHigh = -1;
+          this.stableTot = 0;
         } else {
           this.state = 'fim';
           this.endFrame = end;

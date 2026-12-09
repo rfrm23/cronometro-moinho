@@ -14,7 +14,8 @@ Todo o som é processado no telemóvel. As gravações só saem dele quando carr
 4. **Café ou vazio.** Cada janela é atribuída ao modelo (com café ou em vazio) cuja forma está mais perto.
 5. **Cronómetro.** Mostra "a moer" logo que reconhece o som e confirma o arranque depois de 0,2 s. Pára depois de 0,2 s sem moinho. O início e o fim contam a partir do instante real em que o som começou e em que o ouviu pela última vez.
    - **Sons curtos:** uma "moagem" com menos de 3 s é outra coisa (uma tosse, a porta do micro-ondas). A app ignora-a e continua à escuta.
-   - **Sons por cima do moinho:** uma tosse ou uma porta estragam a forma, mas não tiram energia às bandas do moinho. Enquanto essa energia lá estiver, a app aguenta até 1 s sem parar.
+   - **Sons por cima do moinho:** uma tosse ou uma porta estragam a forma, mas não tiram energia às bandas do moinho. Enquanto essa energia lá estiver, a app aguenta até 1 s sem parar. Isto só vale depois de ouvir o moinho estável durante 2 s: a bomba do enxaguamento dá impulsos curtos parecidos com o moinho, e assim não se colam uns aos outros.
+   - **Tosse logo no início:** se uma tosse parte a moagem em dois, um troço curto seguido (sem silêncio pelo meio) de uma moagem com pelo menos 3 s junta-se a ela.
 6. **Avaliação.** Depois de cada medição podes dizer se ficou certa ou o que correu mal. Isso segue com as gravações e serve para afinar a deteção.
 
 Sem impressão digital, a app usa um **modo básico**: deteta uma subida de volume de 12 dB acima do fundo.
