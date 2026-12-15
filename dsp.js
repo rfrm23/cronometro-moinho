@@ -293,7 +293,7 @@ export const PARAMS = {
   lowStartDb: 5,      // graves a mais face à forma do moinho tolerados ao arrancar (chaleira, aparelhos: 8 dB ou mais)
   lowMaxDb: 3,        // ... e na mediana da moagem inteira (o moinho fica abaixo de 1 dB)
   lowSlowDb: 2,       // sem subida de volume, mais exigente (o café com a chaleira ligada tem -2 dB; a chaleira sozinha 2,4 a 3,5)
-  showSec: 0.15,      // o ecrã só mostra "a moer" depois de o som durar isto (estalidos e loiça duram menos)
+  showSec: 0.25,      // o ecrã só mostra "a moer" depois de o som durar isto (estalidos e loiça duram menos)
 };
 
 export class Detector {
