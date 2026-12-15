@@ -149,6 +149,7 @@ export class Analyzer {
     }
     this.levK0 = Math.ceil(LEVEL_LO / this.binHz);
     this.levK1 = Math.min(this.nBins - 1, Math.floor(LEVEL_HI / this.binHz));
+    this.pulse = new Pulse50(sampleRate);
   }
 
   // Analisa FFT_SIZE amostras a partir de `off`. Devolve dB por bin, por banda e o nível global.
@@ -177,7 +178,55 @@ export class Analyzer {
     }
     let lev = 0;
     for (let k = this.levK0; k <= this.levK1; k++) lev += pw[k];
-    return { spec, bands, level: 10 * Math.log10(lev + 1e-14) };
+    // pulsação a 50 Hz: as amostras novas desde a janela anterior (HOP), uma vez cada, por ordem
+    const pulse = this.pulse.push(x, off, Math.min(len, off + HOP));
+    return { spec, bands, level: 10 * Math.log10(lev + 1e-14), pulse };
+  }
+}
+
+// Pulsação da envolvente dos agudos (6-16 kHz) a 50 Hz. A bomba vibratória da máquina (enxaguamento, café) bate ao
+// ritmo da rede elétrica e os agudos da água pulsam 50 vezes por segundo; o moinho não. Devolve, a cada janela, quanto
+// a componente de 50 Hz da envolvente (últimos 0,5 s) se destaca das frequências vizinhas, em dB (~0 sem pulsação).
+const PULSE_WIN = 500;                                     // pontos da envolvente (1 por ms)
+const PULSE_REF = [-20, -17, -14, -11, -8, 8, 11, 14, 17, 20];
+class Pulse50 {
+  constructor(sr) {
+    const bq = (type, f, q = 0.707) => {
+      const w = (2 * Math.PI * f) / sr, al = Math.sin(w) / (2 * q), c = Math.cos(w), a0 = 1 + al;
+      const b = type === 'hp' ? [(1 + c) / 2, -(1 + c), (1 + c) / 2] : [(1 - c) / 2, 1 - c, (1 - c) / 2];
+      return { b0: b[0] / a0, b1: b[1] / a0, b2: b[2] / a0, a1: (-2 * c) / a0, a2: (1 - al) / a0, x1: 0, x2: 0, y1: 0, y2: 0 };
+    };
+    this.f = [bq('hp', 6000), bq('hp', 6000), bq('lp', Math.min(16000, sr * 0.45)), bq('lp', Math.min(16000, sr * 0.45))];
+    this.dec = Math.round(sr / 1000);
+    this.acc = 0; this.cnt = 0;
+    this.env = new Float64Array(PULSE_WIN); this.n = 0;   // anel com os últimos 0,5 s da envolvente
+    const freqs = [50, ...PULSE_REF.map((d) => 50 + d)];
+    this.cos = freqs.map((fr) => Float64Array.from({ length: PULSE_WIN }, (_, m) => Math.cos((2 * Math.PI * fr * m) / 1000) * (0.5 - 0.5 * Math.cos((2 * Math.PI * m) / (PULSE_WIN - 1)))));
+    this.sin = freqs.map((fr) => Float64Array.from({ length: PULSE_WIN }, (_, m) => Math.sin((2 * Math.PI * fr * m) / 1000) * (0.5 - 0.5 * Math.cos((2 * Math.PI * m) / (PULSE_WIN - 1)))));
+  }
+  push(x, from, to) {
+    const fs = this.f, dec = this.dec;
+    for (let i = from; i < to; i++) {
+      let v = x[i];
+      for (const q of fs) {
+        const y = q.b0 * v + q.b1 * q.x1 + q.b2 * q.x2 - q.a1 * q.y1 - q.a2 * q.y2;
+        q.x2 = q.x1; q.x1 = v; q.y2 = q.y1; q.y1 = y; v = y;
+      }
+      this.acc += v * v;
+      if (++this.cnt === dec) { this.env[this.n++ % PULSE_WIN] = Math.sqrt(this.acc / dec); this.acc = 0; this.cnt = 0; }
+    }
+    if (this.n < PULSE_WIN) return null;
+    const e = this.env, o = this.n % PULSE_WIN;           // e[o] é o ponto mais antigo
+    let mean = 0;
+    for (let m = 0; m < PULSE_WIN; m++) mean += e[m];
+    mean /= PULSE_WIN;
+    const P = this.cos.map((cs, j) => {
+      const sn = this.sin[j];
+      let c = 0, s = 0;
+      for (let m = 0; m < PULSE_WIN; m++) { const v = e[(o + m) % PULSE_WIN] - mean; c += v * cs[m]; s += v * sn[m]; }
+      return c * c + s * s;
+    });
+    return 10 * Math.log10(P[0] / (median(P.slice(1)) + 1e-30) + 1e-12);
   }
 }
 
@@ -356,6 +405,7 @@ export const PARAMS = {
   qualAlignMin: 0.94, // ... e a média da mesma semelhança com o volume alinhado: o moinho, mesmo com o telemóvel ao
                       // dobro da distância, fica acima de 0,95 (enxaguamento 0,89-0,92). Só se descarta o troço
                       // quando as duas ficam abaixo
+  pulseMax: 4.5,      // ... ou se a pulsação a 50 Hz dos agudos passar disto (moinho até 3,7 dB; bomba 5-11 dB)
   showSec: 0.25,      // o ecrã só mostra "a moer" depois de o som durar isto (estalidos e loiça duram menos)
 };
 
@@ -395,6 +445,7 @@ export class Detector {
     this.ownStart = -1;   // início deste troço (sem a junção a um troço curto anterior)
     this.lastIgnored = null; // último troço curto ignorado { start, end } (janelas)
     this.low = [];        // graves a mais por janela (dB, face à forma do moinho)
+    this.pulse = [];      // pulsação a 50 Hz dos agudos por janela (dB; a bomba da máquina pulsa, o moinho não)
     this.qnV = [];        // semelhança com o volume alinhado (para a qualidade do troço)
     this.runPre = null;   // volume antes do troço provisório (para medir a subida)
     this.runFast = false; // troço provisório com arranque nítido (o ecrã já mostra "a moer")
@@ -491,6 +542,7 @@ export class Detector {
     this.frameCls.push(on ? cls : null);
     this.lv.push(f.level);
     this.pres.push(this.fp ? this.lastPres : 0);
+    this.pulse.push(f.pulse ?? NaN);
     this.qnV.push(this.fp ? this.lastQn : 0);
     this.low.push(this.fp ? this.lowExcess(f.bands) : 0);
     const high = raw >= this.p.rawThr;
@@ -557,7 +609,7 @@ export class Detector {
         } else if (lowMed > this.p.lowMaxDb) {
           this.ignore(tot, 'graves'); // graves a mais ao longo de todo o troço: chaleira ou outro aparelho
         } else if (this.fp && this.lowQuality(this.ownStart, end)) {
-          this.ignore(tot, 'forma'); // parecido com o moinho só de vez em quando (enxaguamento da máquina)
+          this.ignore(tot, this.lastWhy); // parecido com o moinho só de vez em quando, ou a pulsar como a bomba
         } else {
           this.state = 'fim';
           this.endFrame = end;
@@ -570,9 +622,16 @@ export class Detector {
 
   // Qualidade do troço (sem os primeiros 0,3 s, o motor a arrancar): baixa se a semelhança mediana ficar
   // abaixo de qualMin e a média da semelhança com o volume alinhado abaixo de qualAlignMin.
+  // Com a forma imperfeita, também descarta o troço se os agudos pulsarem a 50 Hz como a bomba da máquina
+  // (mediana das janelas de 0,5 s inteiramente dentro do troço).
   lowQuality(from, to) {
     const a = Math.min(to, from + Math.round(0.3 / this.hopSec)), qn = this.qnV.slice(a, to + 1);
-    return median(this.raw.slice(a, to + 1)) < this.p.qualMin && qn.reduce((s, x) => s + x, 0) / qn.length < this.p.qualAlignMin;
+    if (median(this.raw.slice(a, to + 1)) >= this.p.qualMin) return false;
+    this.lastWhy = 'forma';
+    if (qn.reduce((s, x) => s + x, 0) / qn.length < this.p.qualAlignMin) return true;
+    const pl = this.pulse.slice(Math.min(to, from + Math.round(0.55 / this.hopSec)), to + 1).filter((v) => Number.isFinite(v));
+    this.lastWhy = 'bomba';
+    return pl.length >= 20 && median(pl) > this.p.pulseMax;
   }
 
   // Descarta o troço atual (não era o moinho) e volta à escuta.
