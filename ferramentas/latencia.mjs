@@ -19,7 +19,7 @@ for (const f of files) {
     if (fim != null) return;
     det.push(fr);
     const avail = (i * D.HOP + D.FFT_SIZE) / sr + 0.021; // + ~21 ms do bloco do microfone
-    if (det.pending() && prov == null) prov = avail;
+    if ((det.pending() || det.state === 'moer') && prov == null) prov = avail;
     if (!det.pending() && det.state === 'escuta') prov = null;
     if (det.state === 'moer' && conf == null) conf = avail;
     if (det.state === 'fim') fim = avail;

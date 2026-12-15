@@ -287,6 +287,13 @@ export const PARAMS = {
   holdPres: 0.9,      // a moer, um som mais alto por cima (tosse, porta) estraga a forma mas não tira as bandas do moinho:
   holdMaxSec: 1.0,    // ... enquanto a presença se mantiver, aguenta até isto sem parar
   holdAfterSec: 2.0,  // ... mas só depois de ouvir o moinho estável durante isto (a bomba do enxaguamento dá impulsos curtos)
+  prePct: 20,         // ... volume de referência = este percentil da janela antes
+  jumpDb: 6,          // o moinho arranca com uma subida de volume nítida (mediana 22 dB) face a 0,5–1,5 s antes
+  slowStartSec: 1.0,  // sem essa subida: só conta (e só mostra) depois de 1 s estável
+  lowStartDb: 5,      // graves a mais face à forma do moinho tolerados ao arrancar (chaleira, aparelhos: 8 dB ou mais)
+  lowMaxDb: 3,        // ... e na mediana da moagem inteira (o moinho fica abaixo de 1 dB)
+  lowSlowDb: 2,       // sem subida de volume, mais exigente (o café com a chaleira ligada tem -2 dB; a chaleira sozinha 2,4 a 3,5)
+  showSec: 0.15,      // o ecrã só mostra "a moer" depois de o som durar isto (estalidos e loiça duram menos)
 };
 
 export class Detector {
@@ -324,6 +331,23 @@ export class Detector {
     this.pres = [];       // presença por janela (energia nas bandas do moinho)
     this.ownStart = -1;   // início deste troço (sem a junção a um troço curto anterior)
     this.lastIgnored = null; // último troço curto ignorado { start, end } (janelas)
+    this.low = [];        // graves a mais por janela (dB, face à forma do moinho)
+    this.runPre = null;   // volume antes do troço provisório (para medir a subida)
+    this.runFast = false; // troço provisório com arranque nítido (o ecrã já mostra "a moer")
+    if (this.fp) {
+      this.lowRef = this.fp.classes.cafe || Object.values(this.fp.classes)[0];
+      this.lowB = this.fp.union.filter((k) => this.fp.centers[k] < 300);
+    }
+  }
+
+  // Graves (< 300 Hz) a mais face à forma do moinho, depois de alinhar o volume.
+  lowExcess(bands) {
+    if (!this.lowB.length) return 0;
+    const mu = this.lowRef.mu;
+    const off = median(this.fp.union.map((k) => bands[k] - mu[k]));
+    let s = 0;
+    for (const k of this.lowB) s += bands[k] - mu[k] - off;
+    return s / this.lowB.length;
   }
 
   scoreFp(bands) {
@@ -396,6 +420,7 @@ export class Detector {
     this.frameCls.push(on ? cls : null);
     this.lv.push(f.level);
     this.pres.push(this.fp ? this.lastPres : 0);
+    this.low.push(this.fp ? this.lowExcess(f.bands) : 0);
     const high = raw >= this.p.rawThr;
 
     if (this.state === 'escuta') {
@@ -408,9 +433,22 @@ export class Detector {
           const minLv = f.level - this.p.backDb;
           while (j - 1 >= 0 && j - 1 >= lim && this.raw[j - 1] >= this.p.backThr && this.lv[j - 1] >= minLv) j--;
           this.provStart = j;
+          // volume de 0,5 a 1,5 s antes: o moinho arranca com uma subida nítida, a chaleira não
+          const a = j - Math.round(1.5 / this.hopSec), b = j - Math.round(0.5 / this.hopSec);
+          // (percentil baixo: uma tosse ou uma porta nessa janela não esconde a subida)
+          this.runPre = this.fp && b - Math.max(0, a) >= 10 ? percentile(this.lv.slice(Math.max(0, a), b), this.p.prePct) : null;
         }
         if (high) this.lastHigh = i;
-        if ((i - this.runStart + 1) * this.hopSec >= this.p.minStartSec) {
+        const len = (i - this.runStart + 1) * this.hopSec;
+        let go = len >= this.p.minStartSec;
+        if (this.fp) {
+          const lowNow = median(this.low.slice(this.provStart, i + 1));
+          const jump = this.runPre == null ? Infinity : median(this.lv.slice(this.provStart, i + 1)) - this.runPre;
+          this.runFast = jump >= this.p.jumpDb && lowNow <= this.p.lowStartDb;
+          // sem arranque nítido, só conta depois de slowStartSec estável e com os graves do moinho
+          go = this.runFast ? go : len >= this.p.slowStartSec && lowNow <= this.p.lowSlowDb;
+        } else this.runFast = true;
+        if (go) {
           this.state = 'moer';
           this.startFrame = this.ownStart = this.provStart;
           // Uma tosse no primeiro segundo parte a moagem em dois: se o troço curto anterior acabou
@@ -424,7 +462,7 @@ export class Detector {
           this.lastOn = i;
           if (this.lastHigh < this.startFrame) this.lastHigh = i;
         }
-      } else { this.runStart = -1; this.provStart = -1; this.stableTot = 0; }
+      } else { this.runStart = -1; this.provStart = -1; this.stableTot = 0; this.runFast = false; }
       if (this.state === 'escuta' && frameTime(i, this.sr) > this.p.timeoutSec) {
         this.state = 'fim';
         this.reason = 'sem-moinho';
@@ -438,10 +476,12 @@ export class Detector {
         const end = Math.max(this.startFrame, this.lastHigh);
         // a duração mínima conta só este troço (assim impulsos curtos, como os da bomba, não se somam)
         const tot = (end - this.ownStart + 1) * this.hopSec;
-        if (tot < this.p.minGrindSec) {
-          this.lastIgnored = { start: this.ownStart, end };
-          // curto demais para ser o moinho: esquece e continua à escuta
-          this.ignored.push({ startSec: r2(frameTime(this.ownStart, this.sr)), totalSec: r2(tot) });
+        // graves a mais ao longo de todo o troço: chaleira ou outro aparelho, não o moinho
+        const lowMed = this.fp ? median(this.low.slice(this.ownStart, end + 1)) : 0;
+        if (tot < this.p.minGrindSec || lowMed > this.p.lowMaxDb) {
+          if (tot < this.p.minGrindSec) this.lastIgnored = { start: this.ownStart, end };
+          // curto demais (ou com graves de chaleira) para ser o moinho: esquece e continua à escuta
+          this.ignored.push({ startSec: r2(frameTime(this.ownStart, this.sr)), totalSec: r2(tot), why: tot < this.p.minGrindSec ? 'curto' : 'graves' });
           this.state = 'escuta';
           this.startFrame = this.ownStart = this.runStart = this.provStart = this.lastOn = this.lastHigh = -1;
           this.stableTot = 0;
@@ -456,7 +496,7 @@ export class Detector {
   }
 
   // Arranque ainda por confirmar (o ecrã já pode mostrar "a moer").
-  pending() { return this.state === 'escuta' && this.runStart >= 0; }
+  pending() { return this.state === 'escuta' && this.runStart >= 0 && this.runFast && (this.i - this.runStart + 1) * this.hopSec >= this.p.showSec; }
 
   elapsed() {
     if (this.pending()) return (this.i - this.provStart + 1) * this.hopSec;
