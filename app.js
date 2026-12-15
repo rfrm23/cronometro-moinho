@@ -1,7 +1,7 @@
 // app.js — interface do Cronómetro do Moinho.
-import * as D from './dsp.js?v=0.3.3';
+import * as D from './dsp.js?v=0.3.4';
 
-const VERSION = '0.3.3';
+const VERSION = '0.3.4';
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (Number.isFinite(x) ? x.toFixed(d).replace('.', ',') : '–');
 const fmtS = (x, d = 2) => `${fmt(x, d)} s`;
@@ -154,18 +154,20 @@ class Live {
   async start(raw) {
     this.mic.onSamples = (x) => this.feed(x);
     await this.mic.start(raw);
-    this.sr = this.mic.sampleRate;
     this.init();
   }
   init() {
     if (this.an) return;
-    this.sr = this.mic.sampleRate;
+    // tudo a 48 kHz, como a calibração: se o microfone abrir noutra frequência, converte
+    this.sr = D.RATE;
+    this.rs = this.mic.sampleRate && this.mic.sampleRate !== D.RATE ? new D.Resampler(this.mic.sampleRate) : null;
     this.an = new D.Analyzer(this.sr);
     this.det = new D.Detector(this.sr, this.fp);
   }
   feed(x) {
     if (this.stopped) return;
     this.init();
+    if (this.rs) x = this.rs.push(x);
     this.chunks.push(x);
     this.n += x.length;
     const t = new Float32Array(this.tail.length + x.length);
@@ -189,7 +191,7 @@ class Live {
   stop() {
     this.stopped = true;
     this.mic.stop();
-    lastMic = { ...this.mic.settings, ctxRate: this.sr, via: this.mic.kind, raw: defs.rawMic, at: new Date().toISOString() };
+    lastMic = { ...this.mic.settings, ctxRate: this.mic.sampleRate, via: this.mic.kind, raw: defs.rawMic, at: new Date().toISOString() };
     ls.set('moinho.mic', lastMic);
   }
 }
@@ -399,7 +401,7 @@ function makeRec(live, label, extra = {}) {
     durationSec: samples.length / live.sr,
     wav: new Blob([D.encodeWav(samples, live.sr)], { type: 'audio/wav' }),
     sent: false,
-    mic: { ...live.mic.settings, ctxRate: live.sr, via: live.mic.kind, raw: defs.rawMic },
+    mic: { ...live.mic.settings, ctxRate: live.mic.sampleRate, via: live.mic.kind, raw: defs.rawMic },
     version: VERSION,
     marks: [],
     ...extra,
@@ -430,7 +432,7 @@ function cronoUi() {
     $('c-time').firstChild.nodeValue = fmt(det.elapsed(), 2);
   } else if (det.state === 'escuta') {
     const ig = det.ignored?.at(-1);
-    setPill('escuta', ig ? `À escuta… ignorei um som ${ig.why === 'graves' ? 'parecido, com graves a mais' : 'curto'} (${fmtS(ig.totalSec, 1)})` : 'À escuta… carrega no botão do café');
+    setPill('escuta', ig ? `À escuta… ignorei um som ${{ graves: 'parecido, com graves a mais', forma: 'parecido, mas não era o moinho' }[ig.why] || 'curto'} (${fmtS(ig.totalSec, 1)})` : 'À escuta… carrega no botão do café');
     $('c-time').firstChild.nodeValue = '0,00';
   }
   $('c-score').textContent = scoreText(r, det);

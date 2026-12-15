@@ -6,11 +6,69 @@ export const HOP = 1024;        // ~21 ms entre análises
 export const N_BANDS = 48;      // bandas em escala mel
 export const F_LO = 80;
 export const F_HI = 16000;
+export const RATE = 48000;      // toda a análise é feita a 48 kHz (a do iPhone e a da calibração): o mesmo som
+                                // analisado a 44,1 kHz dá bandas ligeiramente diferentes e engana a comparação
 const LEVEL_LO = 200;           // nível global medido entre 200 Hz e 12 kHz
 const LEVEL_HI = 12000;
 
 const mel = (f) => 2595 * Math.log10(1 + f / 700);
 const imel = (m) => 700 * (Math.pow(10, m / 2595) - 1);
+
+// ---------------------------------------------------------------- conversão para 48 kHz
+// Reamostragem por sinc com janela de Blackman (tabela de 1024 fases), em blocos: serve para o microfone ao vivo
+// (o iPhone às vezes abre a 44,1 kHz, por exemplo com auscultadores) e para gravações antigas.
+export class Resampler {
+  constructor(from, to = RATE, half = 16) {
+    this.step = from / to;
+    const fc = Math.min(1, to / from) * 0.95;      // corte, em fração do Nyquist da entrada
+    this.W = Math.ceil(half / fc);                 // amostras de entrada de cada lado
+    const P = this.P = 1024, W = this.W, T = 2 * W;
+    this.tab = new Float32Array((P + 1) * T);
+    for (let ph = 0; ph <= P; ph++) {
+      const fr = ph / P;
+      for (let j = 0; j < T; j++) {
+        const d = fr + W - 1 - j;                  // distância da amostra (k = floor(pos) - W + 1 + j) ao ponto pedido
+        const u = d / W, x = fc * d;
+        const win = Math.abs(u) >= 1 ? 0 : 0.42 + 0.5 * Math.cos(Math.PI * u) + 0.08 * Math.cos(2 * Math.PI * u);
+        this.tab[ph * T + j] = fc * (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * win;
+      }
+    }
+    this.buf = new Float32Array(W);                // começa com W zeros de "passado"
+    this.base = -W;                                // índice absoluto de buf[0]
+    this.pos = 0;                                  // posição (na entrada) da próxima saída
+  }
+  push(x) {
+    const W = this.W, T = 2 * W, P = this.P, tab = this.tab;
+    const b = new Float32Array(this.buf.length + x.length);
+    b.set(this.buf); b.set(x, this.buf.length);
+    const end = this.base + b.length;
+    const out = new Float32Array(Math.max(0, Math.ceil((end - W - this.pos) / this.step) + 1));
+    let n = 0, pos = this.pos;
+    while (Math.floor(pos) + W < end) {
+      const k = Math.floor(pos), ph = Math.round((pos - k) * P), o = k - W + 1 - this.base, t = ph * T;
+      let acc = 0;
+      for (let j = 0; j < T; j++) acc += b[o + j] * tab[t + j];
+      out[n++] = acc;
+      pos += this.step;
+    }
+    this.pos = pos;
+    const keep = Math.floor(pos) - W + 1 - this.base;
+    this.buf = b.slice(keep);
+    this.base += keep;
+    return n === out.length ? out : out.slice(0, n);
+  }
+  flush() { return this.push(new Float32Array(this.W + 1)); }
+}
+
+// Converte um sinal completo para 48 kHz (devolve o mesmo se já estiver).
+export function toRate(samples, sampleRate) {
+  if (sampleRate === RATE) return { samples, sampleRate };
+  const r = new Resampler(sampleRate), a = r.push(samples), b = r.flush();
+  const n = Math.round(samples.length * RATE / sampleRate), out = new Float32Array(n);
+  out.set(a.length >= n ? a.subarray(0, n) : a);
+  if (a.length < n) out.set(b.subarray(0, n - a.length), a.length);
+  return { samples: out, sampleRate: RATE };
+}
 
 // ---------------------------------------------------------------- FFT radix-2
 export class FFT {
@@ -263,7 +321,7 @@ export function shapeDeficit(bands, mu, union) {
     if (x < 0) neg -= x;
     abs += Math.abs(x);
   }
-  return { neg: neg / dev.length, abs: abs / dev.length };
+  return { neg: neg / dev.length, abs: abs / dev.length, off };
 }
 
 export const fingerprintUsable = (fp) => !!(fp && fp.v === 2 && fp.nBands === N_BANDS && fp.classes && Object.keys(fp.classes).length);
@@ -293,6 +351,11 @@ export const PARAMS = {
   lowStartDb: 5,      // graves a mais face à forma do moinho tolerados ao arrancar (chaleira, aparelhos: 8 dB ou mais)
   lowMaxDb: 3,        // ... e na mediana da moagem inteira (o moinho fica abaixo de 1 dB)
   lowSlowDb: 2,       // sem subida de volume, mais exigente (o café com a chaleira ligada tem -2 dB; a chaleira sozinha 2,4 a 3,5)
+  qualMin: 0.935,     // qualidade do troço inteiro (sem os primeiros 0,3 s), mediana da semelhança: o moinho fica
+                      // em 0,96-1; o enxaguamento da máquina só se parece de vez em quando (0,87-0,91)
+  qualAlignMin: 0.94, // ... e a média da mesma semelhança com o volume alinhado: o moinho, mesmo com o telemóvel ao
+                      // dobro da distância, fica acima de 0,95 (enxaguamento 0,89-0,92). Só se descarta o troço
+                      // quando as duas ficam abaixo
   showSec: 0.25,      // o ecrã só mostra "a moer" depois de o som durar isto (estalidos e loiça duram menos)
 };
 
@@ -332,6 +395,7 @@ export class Detector {
     this.ownStart = -1;   // início deste troço (sem a junção a um troço curto anterior)
     this.lastIgnored = null; // último troço curto ignorado { start, end } (janelas)
     this.low = [];        // graves a mais por janela (dB, face à forma do moinho)
+    this.qnV = [];        // semelhança com o volume alinhado (para a qualidade do troço)
     this.runPre = null;   // volume antes do troço provisório (para medir a subida)
     this.runFast = false; // troço provisório com arranque nítido (o ecrã já mostra "a moer")
     if (this.fp) {
@@ -352,7 +416,7 @@ export class Detector {
 
   scoreFp(bands) {
     const fp = this.fp;
-    let best = 0, pres = 0;
+    let best = 0, pres = 0, bestQn = 0;
     const dist = {};
     const detail = {};
     for (const [key, c] of Object.entries(fp.classes)) {
@@ -363,6 +427,12 @@ export class Detector {
       const shape = Math.min(1, Math.max(0, (2 * c.negOk - neg) / c.negOk));
       const sc = presence * shape;
       detail[key] = { presence, neg, shape, score: sc };
+      // a mesma semelhança com o volume alinhado (o moinho mais longe continua com todas as bandas; ao enxaguamento
+      // faltam algumas). Conta a melhor classe por esta medida: mais longe, o café parece-se em volume com o vazio
+      const { off } = shapeDeficit(bands, c.mu, fp.union), sh = Math.min(0, off);
+      let mn = 0;
+      for (const k of c.charBands) if (bands[k] >= c.mu[k] + sh - c.tol[k]) mn++;
+      bestQn = Math.max(bestQn, (mn / c.charBands.length) * shape);
       best = Math.max(best, sc);
       pres = Math.max(pres, presence);
       dist[key] = abs;
@@ -377,6 +447,7 @@ export class Detector {
     }
     this.lastDetail = detail;
     this.lastPres = pres;
+    this.lastQn = bestQn;
     return { score: best, cls, pres };
   }
 
@@ -420,6 +491,7 @@ export class Detector {
     this.frameCls.push(on ? cls : null);
     this.lv.push(f.level);
     this.pres.push(this.fp ? this.lastPres : 0);
+    this.qnV.push(this.fp ? this.lastQn : 0);
     this.low.push(this.fp ? this.lowExcess(f.bands) : 0);
     const high = raw >= this.p.rawThr;
 
@@ -478,13 +550,14 @@ export class Detector {
         const tot = (end - this.ownStart + 1) * this.hopSec;
         // graves a mais ao longo de todo o troço: chaleira ou outro aparelho, não o moinho
         const lowMed = this.fp ? median(this.low.slice(this.ownStart, end + 1)) : 0;
-        if (tot < this.p.minGrindSec || lowMed > this.p.lowMaxDb) {
-          if (tot < this.p.minGrindSec) this.lastIgnored = { start: this.ownStart, end };
-          // curto demais (ou com graves de chaleira) para ser o moinho: esquece e continua à escuta
-          this.ignored.push({ startSec: r2(frameTime(this.ownStart, this.sr)), totalSec: r2(tot), why: tot < this.p.minGrindSec ? 'curto' : 'graves' });
-          this.state = 'escuta';
-          this.startFrame = this.ownStart = this.runStart = this.provStart = this.lastOn = this.lastHigh = -1;
-          this.stableTot = 0;
+        if (tot < this.p.minGrindSec) {
+          // curto demais para ser o moinho: esquece e continua à escuta
+          this.lastIgnored = { start: this.ownStart, end };
+          this.ignore(tot, 'curto');
+        } else if (lowMed > this.p.lowMaxDb) {
+          this.ignore(tot, 'graves'); // graves a mais ao longo de todo o troço: chaleira ou outro aparelho
+        } else if (this.fp && this.lowQuality(this.ownStart, end)) {
+          this.ignore(tot, 'forma'); // parecido com o moinho só de vez em quando (enxaguamento da máquina)
         } else {
           this.state = 'fim';
           this.endFrame = end;
@@ -493,6 +566,21 @@ export class Detector {
       }
     }
     return { i, t: frameTime(i, this.sr), score, raw, on, cls: on ? cls : null, state: this.state };
+  }
+
+  // Qualidade do troço (sem os primeiros 0,3 s, o motor a arrancar): baixa se a semelhança mediana ficar
+  // abaixo de qualMin e a média da semelhança com o volume alinhado abaixo de qualAlignMin.
+  lowQuality(from, to) {
+    const a = Math.min(to, from + Math.round(0.3 / this.hopSec)), qn = this.qnV.slice(a, to + 1);
+    return median(this.raw.slice(a, to + 1)) < this.p.qualMin && qn.reduce((s, x) => s + x, 0) / qn.length < this.p.qualAlignMin;
+  }
+
+  // Descarta o troço atual (não era o moinho) e volta à escuta.
+  ignore(tot, why) {
+    this.ignored.push({ startSec: r2(frameTime(this.ownStart, this.sr)), totalSec: r2(tot), why });
+    this.state = 'escuta';
+    this.startFrame = this.ownStart = this.runStart = this.provStart = this.lastOn = this.lastHigh = -1;
+    this.stableTot = 0;
   }
 
   // Arranque ainda por confirmar (o ecrã já pode mostrar "a moer").
@@ -568,6 +656,7 @@ export function encodeWav(samples, sampleRate) {
   return buf;
 }
 
+// Lê um WAV. Devolve sempre o sinal a 48 kHz, como a análise o espera (fileRate é a do ficheiro).
 export function decodeWav(buf) {
   const v = new DataView(buf);
   const tag = (o) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
@@ -587,7 +676,7 @@ export function decodeWav(buf) {
         else if (fmt.bits === 24) { const x = (v.getUint8(p) | (v.getUint8(p + 1) << 8) | (v.getInt8(p + 2) << 16)); out[i] = x / 8388608; }
         else if (fmt.bits === 32) out[i] = v.getInt32(p, true) / 2147483648;
       }
-      return { samples: out, sampleRate: fmt.sr };
+      return { ...toRate(out, fmt.sr), fileRate: fmt.sr };
     }
     o = body + size + (size & 1);
   }
