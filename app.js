@@ -1,7 +1,7 @@
 // app.js — interface do Cronómetro do Moinho.
-import * as D from './dsp.js?v=0.3.5';
+import * as D from './dsp.js?v=0.3.6';
 
-const VERSION = '0.3.5';
+const VERSION = '0.3.6';
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (Number.isFinite(x) ? x.toFixed(d).replace('.', ',') : '–');
 const fmtS = (x, d = 2) => `${fmt(x, d)} s`;
@@ -432,7 +432,7 @@ function cronoUi() {
     $('c-time').firstChild.nodeValue = fmt(det.elapsed(), 2);
   } else if (det.state === 'escuta') {
     const ig = det.ignored?.at(-1);
-    setPill('escuta', ig ? `À escuta… ignorei um som ${{ graves: 'parecido, com graves a mais', forma: 'parecido, mas não era o moinho', bomba: 'parecido, mas era a bomba da máquina' }[ig.why] || 'curto'} (${fmtS(ig.totalSec, 1)})` : 'À escuta… carrega no botão do café');
+    setPill('escuta', ig ? `À escuta… ignorei um som ${{ graves: 'parecido, com graves a mais', forma: 'parecido, mas não era o moinho', geral: 'parecido, mas não era o moinho', bomba: 'parecido, mas era a bomba da máquina' }[ig.why] || 'curto'} (${fmtS(ig.totalSec, 1)})` : 'À escuta… carrega no botão do café');
     $('c-time').firstChild.nodeValue = '0,00';
   }
   $('c-score').textContent = scoreText(r, det);

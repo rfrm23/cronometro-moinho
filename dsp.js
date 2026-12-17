@@ -150,6 +150,9 @@ export class Analyzer {
     this.levK0 = Math.ceil(LEVEL_LO / this.binHz);
     this.levK1 = Math.min(this.nBins - 1, Math.floor(LEVEL_HI / this.binHz));
     this.pulse = new Pulse50(sampleRate);
+    // tom do motor: energia 2,8-4 kHz face a 1-2,8 kHz (só conta na visão geral do troço, ver Detector.overall)
+    this.toneK = [Math.ceil(1000 / this.binHz), Math.ceil(2800 / this.binHz), Math.floor(4000 / this.binHz)];
+    this.env = new BandEnv(sampleRate, 1500, 6000);
   }
 
   // Analisa FFT_SIZE amostras a partir de `off`. Devolve dB por bin, por banda e o nível global.
@@ -178,9 +181,15 @@ export class Analyzer {
     }
     let lev = 0;
     for (let k = this.levK0; k <= this.levK1; k++) lev += pw[k];
-    // pulsação a 50 Hz: as amostras novas desde a janela anterior (HOP), uma vez cada, por ordem
-    const pulse = this.pulse.push(x, off, Math.min(len, off + HOP));
-    return { spec, bands, level: 10 * Math.log10(lev + 1e-14), pulse };
+    const [t0, t1, t2] = this.toneK;
+    let tLo = 0, tHi = 0;
+    for (let k = t0; k < t1; k++) tLo += pw[k];
+    for (let k = t1; k <= t2; k++) tHi += pw[k];
+    // pulsação a 50 Hz e envolvente 1,5-6 kHz: as amostras novas desde a janela anterior (HOP), uma vez cada, por ordem
+    const to = Math.min(len, off + HOP);
+    const pulse = this.pulse.push(x, off, to);
+    const env = this.env.push(x, off, to);
+    return { spec, bands, level: 10 * Math.log10(lev + 1e-14), pulse, tone: [tLo, tHi], env };
   }
 }
 
@@ -227,6 +236,35 @@ class Pulse50 {
       return c * c + s * s;
     });
     return 10 * Math.log10(P[0] / (median(P.slice(1)) + 1e-30) + 1e-12);
+  }
+}
+
+// Envolvente de uma banda (1 valor por ms, RMS). Por janela devolve só somas dos valores novos [n, soma, soma dos
+// quadrados], que chegam para a estabilidade do troço (coeficiente de variação em blocos de ~0,5 s).
+class BandEnv {
+  constructor(sr, lo, hi) {
+    const bq = (type, f, q = 0.707) => {
+      const w = (2 * Math.PI * f) / sr, al = Math.sin(w) / (2 * q), c = Math.cos(w), a0 = 1 + al;
+      const b = type === 'hp' ? [(1 + c) / 2, -(1 + c), (1 + c) / 2] : [(1 - c) / 2, 1 - c, (1 - c) / 2];
+      return { b0: b[0] / a0, b1: b[1] / a0, b2: b[2] / a0, a1: (-2 * c) / a0, a2: (1 - al) / a0, x1: 0, x2: 0, y1: 0, y2: 0 };
+    };
+    this.f = [bq('hp', lo), bq('hp', lo), bq('lp', hi), bq('lp', hi)];
+    this.dec = Math.round(sr / 1000);
+    this.acc = 0; this.cnt = 0;
+  }
+  push(x, from, to) {
+    const fs = this.f, dec = this.dec;
+    let n = 0, s1 = 0, s2 = 0;
+    for (let i = from; i < to; i++) {
+      let v = x[i];
+      for (const q of fs) {
+        const y = q.b0 * v + q.b1 * q.x1 + q.b2 * q.x2 - q.a1 * q.y1 - q.a2 * q.y2;
+        q.x2 = q.x1; q.x1 = v; q.y2 = q.y1; q.y1 = y; v = y;
+      }
+      this.acc += v * v;
+      if (++this.cnt === dec) { const e = Math.sqrt(this.acc / dec); n++; s1 += e; s2 += e * e; this.acc = 0; this.cnt = 0; }
+    }
+    return [n, s1, s2];
   }
 }
 
@@ -407,6 +445,11 @@ export const PARAMS = {
                       // quando as duas ficam abaixo
   pulseMax: 4.5,      // ... ou se a pulsação a 50 Hz dos agudos passar disto (moinho até 3,7 dB; bomba 5-11 dB)
   showSec: 0.25,      // o ecrã só mostra "a moer" depois de o som durar isto (estalidos e loiça duram menos)
+  geralK: 26.5,       // visão geral do troço no fim: nota = tom do motor (dB) - geralK x instabilidade (ver overall)
+  geralPct: 20,       // ... instabilidade dos 20 % de meios segundos mais calmos
+  geralMin: -20.2,    // ... e o troço é ignorado se a nota ficar abaixo disto (null: não verifica). Nas tuas gravações
+                      // as moagens ficam entre -18,6 e -6 e os outros sons parecidos entre -33 e -11; o limite fica
+                      // ~1,6 abaixo da moagem mais baixa, contando com o telemóvel mais longe, chaleira e tosses por cima
 };
 
 export class Detector {
@@ -447,6 +490,8 @@ export class Detector {
     this.low = [];        // graves a mais por janela (dB, face à forma do moinho)
     this.pulse = [];      // pulsação a 50 Hz dos agudos por janela (dB; a bomba da máquina pulsa, o moinho não)
     this.qnV = [];        // semelhança com o volume alinhado (para a qualidade do troço)
+    this.tone = [];       // energia [1-2,8 kHz, 2,8-4 kHz] por janela (tom do motor, para a visão geral)
+    this.env = [];        // envolvente 1,5-6 kHz por janela [n, soma, soma dos quadrados] (estabilidade)
     this.runPre = null;   // volume antes do troço provisório (para medir a subida)
     this.runFast = false; // troço provisório com arranque nítido (o ecrã já mostra "a moer")
     if (this.fp) {
@@ -545,6 +590,8 @@ export class Detector {
     this.pulse.push(f.pulse ?? NaN);
     this.qnV.push(this.fp ? this.lastQn : 0);
     this.low.push(this.fp ? this.lowExcess(f.bands) : 0);
+    this.tone.push(f.tone || null);
+    this.env.push(f.env || null);
     const high = raw >= this.p.rawThr;
 
     if (this.state === 'escuta') {
@@ -610,10 +657,13 @@ export class Detector {
           this.ignore(tot, 'graves'); // graves a mais ao longo de todo o troço: chaleira ou outro aparelho
         } else if (this.fp && this.lowQuality(this.ownStart, end)) {
           this.ignore(tot, this.lastWhy); // parecido com o moinho só de vez em quando, ou a pulsar como a bomba
+        } else if (this.fp && this.overallLow(this.ownStart, end)) {
+          this.ignore(tot, 'geral'); // o som inteiro não tem o tom do motor e a estabilidade do moinho
         } else {
           this.state = 'fim';
           this.endFrame = end;
           this.reason = 'ok';
+          this.endOverall = this.lastOverall;
         }
       }
     }
@@ -634,9 +684,46 @@ export class Detector {
     return pl.length >= 20 && median(pl) > this.p.pulseMax;
   }
 
+  // Visão geral do troço inteiro (sem os primeiros 0,3 s e os últimos 0,2 s), em blocos de 12 janelas (~0,26 s):
+  //  - tom: mediana, por bloco, da energia 2,8-4 kHz face a 1-2,8 kHz (dB). O motor do moinho tem aí um tom forte
+  //    (moinho -10 a +1 dB; enxaguamento, motor do grupo, exaustor, chaleira: muitas vezes -21 a -10 dB);
+  //  - inst: instabilidade dos meios segundos mais calmos (percentil geralPct do coeficiente de variação da envolvente
+  //    1,5-6 kHz em blocos de ~0,5 s). O moinho é muito constante; a bomba, o exaustor e a chaleira oscilam mesmo nos
+  //    seus momentos mais calmos.
+  // Mediana e percentil baixo fazem com que tosses ou uma porta por cima não estraguem a conta. Nenhuma das duas medidas
+  // depende do volume nem da impressão digital, por isso valem igual com o telemóvel mais longe.
+  overall(from, to) {
+    const B = 12, a = from + Math.round(0.3 / this.hopSec), b = to - Math.round(0.2 / this.hopSec);
+    const tone = [], inst = [], blk = [];
+    for (let s = a; s + B - 1 <= b; s += B) {
+      let lo = 0, hi = 0, n = 0, s1 = 0, s2 = 0;
+      for (let i = s; i < s + B; i++) {
+        const t = this.tone[i], e = this.env[i];
+        if (t) { lo += t[0]; hi += t[1]; }
+        if (e) { n += e[0]; s1 += e[1]; s2 += e[2]; }
+      }
+      if (lo > 0 && hi > 0) tone.push(10 * Math.log10(hi / lo));
+      blk.push([n, s1, s2]);
+    }
+    for (let k = 0; k + 1 < blk.length; k++) {
+      const n = blk[k][0] + blk[k + 1][0], s1 = blk[k][1] + blk[k + 1][1], s2 = blk[k][2] + blk[k + 1][2];
+      if (n < 100 || s1 <= 0) continue;
+      const m = s1 / n;
+      inst.push(Math.sqrt(Math.max(0, s2 / n - m * m)) / m);
+    }
+    if (tone.length < 3 || inst.length < 2) return null;
+    const t = median(tone), v = percentile(inst, this.p.geralPct);
+    return { tone: r2(t), inst: Math.round(v * 1000) / 1000, nota: r2(t - this.p.geralK * v) };
+  }
+  overallLow(from, to) {
+    const o = (this.lastOverall = this.overall(from, to));
+    return this.p.geralMin != null && o != null && o.nota < this.p.geralMin;
+  }
+
   // Descarta o troço atual (não era o moinho) e volta à escuta.
   ignore(tot, why) {
-    this.ignored.push({ startSec: r2(frameTime(this.ownStart, this.sr)), totalSec: r2(tot), why });
+    this.ignored.push({ startSec: r2(frameTime(this.ownStart, this.sr)), totalSec: r2(tot), why, ...(this.lastOverall && why === 'geral' ? { geral: this.lastOverall } : {}) });
+    this.lastOverall = null;
     this.state = 'escuta';
     this.startFrame = this.ownStart = this.runStart = this.provStart = this.lastOn = this.lastHigh = -1;
     this.stableTot = 0;
@@ -684,6 +771,7 @@ export class Detector {
       totalSec: Math.round((end - this.startFrame + 1) * h * 1000) / 1000,
       cafeSec: Math.round(counts.cafe * h * 1000) / 1000,
       vazioSec: Math.round(counts.vazio * h * 1000) / 1000,
+      ...(this.endOverall ? { geral: this.endOverall } : {}),
     };
   }
 }
