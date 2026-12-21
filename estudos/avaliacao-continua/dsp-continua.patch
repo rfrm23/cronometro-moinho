@@ -1,0 +1,19 @@
+--- a/dsp.js	2026-12-17 15:35:54.015021324 +0000
++++ b/dsp.js	2026-12-17 20:58:18.672834157 +0000
+@@ -667,6 +667,16 @@
+         }
+       }
+     }
++    // avaliação contínua (estudo): a partir de contFrom s de troço, a cada bloco, nota com tudo o que já se ouviu;
++    // abaixo de contMin, ignora já o troço. Com contBlock, não deixa começar outro enquanto o som não parar.
++    if (this.state === 'moer' && this.fp && this.p.contFrom != null) {
++      const len = (i - this.ownStart + 1) * this.hopSec;
++      if (len >= this.p.contFrom && (i - this.ownStart) % 12 === 0) {
++        const o = this.overall(this.ownStart, i + Math.round(0.2 / this.hopSec));
++        if (o && o.nota < (this.p.contMin ?? this.p.geralMin)) { this.lastOverall = o; this.ignore(len, 'geral'); this.aborts = (this.aborts || 0) + 1; if (this.p.contBlock) this.blockUntilOff = true; }
++      }
++    }
++    if (this.blockUntilOff) { if (!on) this.blockUntilOff = false; else { this.runStart = -1; this.provStart = -1; } }
+     return { i, t: frameTime(i, this.sr), score, raw, on, cls: on ? cls : null, state: this.state };
+   }
+ 
