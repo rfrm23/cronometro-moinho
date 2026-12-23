@@ -188,9 +188,12 @@ a { color: var(--accent); }
 
 /* ---- listas */
 ol.hist, ul.recs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-ol.hist li {
-  display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid var(--line);
+ol.hist li { border-bottom: 1px solid var(--line); }
+.hist-head {
+  width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0;
+  background: none; border: 0; text-align: left; cursor: pointer; align-items: baseline;
 }
+.hist-body { padding: 0 0 14px; }
 ol.hist .t { font: 600 22px/1.1 var(--f-num); font-variant-numeric: tabular-nums; text-align: right; }
 ol.hist .d { color: var(--muted); font-size: 13px; }
 ol.hist .s { font-size: 13px; color: var(--muted); grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
@@ -203,6 +206,10 @@ ul.recs li { border-bottom: 1px solid var(--line); }
 .tag { font-size: 12px; font-weight: 650; padding: 3px 8px; border-radius: 6px; background: var(--surface-2); white-space: nowrap; }
 .tag.cafe { background: var(--accent); color: var(--on-accent); }
 .tag.vazio { background: var(--vazio); color: var(--on-vazio); }
+.tag.pending { background: transparent; border: 1px dashed var(--muted); color: var(--muted); font-weight: 600; padding: 1px 7px; }
+.editor { display: flex; flex-direction: column; gap: 10px; }
+.ed-status { margin: 0; font-size: 14px; color: var(--muted); }
+.ed-status[data-s="saved"] { color: var(--ok); }
 .rec-head .when { font-size: 14px; min-width: 0; }
 .rec-head .when small { display: block; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .rec-head .st { font-size: 12px; color: var(--muted); white-space: nowrap; }
@@ -272,24 +279,8 @@ nav.tabs button:disabled { opacity: .4; }
 
     <div class="card" id="c-after" hidden>
       <h3>A medição está certa?</h3>
-      <fieldset class="labels" id="c-verdict" style="margin-bottom:12px">
-        <legend class="hint" style="margin-bottom:6px">Opcional, mas é o que mais ajuda a afinar a deteção.</legend>
-        <label><input type="radio" name="verdict" value="certo"><span>Certa</span></label>
-        <label><input type="radio" name="verdict" value="parou_cedo"><span>Parou antes do moinho</span></label>
-        <label><input type="radio" name="verdict" value="parou_tarde"><span>Continuou depois do moinho</span></label>
-        <label><input type="radio" name="verdict" value="comecou_cedo"><span>Começou antes do moinho</span></label>
-        <label><input type="radio" name="verdict" value="nao_moinho"><span>Não era o moinho</span></label>
-      </fieldset>
-      <p class="hint">Se também cronometraste à mão, escreve o tempo.</p>
-      <div class="row">
-        <label class="field" style="flex:1 1 120px">Tempo manual (s)
-          <input type="text" id="c-manual" inputmode="decimal" placeholder="ex.: 8,4" autocomplete="off">
-        </label>
-        <label class="field" style="flex:2 1 180px">Nota
-          <input type="text" id="c-note" placeholder="ex.: moagem 4, grão novo" autocomplete="off">
-        </label>
-      </div>
-      <button class="btn" id="c-save-manual">Guardar</button>
+      <p class="hint">Opcional, mas é o que mais ajuda a afinar a deteção. Se também cronometraste à mão, escreve o tempo.</p>
+      <div id="c-editor"></div>
     </div>
 
     <h2>Últimas medições</h2>
@@ -341,7 +332,7 @@ nav.tabs button:disabled { opacity: .4; }
     </div>
     <h2>Gravações</h2>
     <ul class="recs" id="rec-list"></ul>
-    <p class="hint" id="rec-empty" hidden>Ainda não há gravações. Usa o separador Gravar, ou faz uma medição.</p>
+    <p class="hint" id="rec-empty" hidden>Ainda não há gravações. Usa o separador Gravar, ou guarda uma medição no Cronómetro.</p>
   </section>
 
   <!-- ===================== DEFINIÇÕES -->
@@ -405,6 +396,6 @@ nav.tabs button:disabled { opacity: .4; }
   </div>
 </nav>
 <div class="toast" id="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=0.3.6"></script>
+<script type="module" src="app.js?v=0.3.7"></script>
 </body>
 </html>

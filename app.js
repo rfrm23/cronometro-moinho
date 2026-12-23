@@ -1,7 +1,7 @@
 // app.js — interface do Cronómetro do Moinho.
-import * as D from './dsp.js?v=0.3.6';
+import * as D from './dsp.js?v=0.3.7';
 
-const VERSION = '0.3.6';
+const VERSION = '0.3.7';
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (Number.isFinite(x) ? x.toFixed(d).replace('.', ',') : '–');
 const fmtS = (x, d = 2) => `${fmt(x, d)} s`;
@@ -416,7 +416,7 @@ async function askPersist() {
 
 // ------------------------------------------------------------ CRONÓMETRO
 const scopeC = new Scope($('c-spec'), $('c-axis'), $('c-empty'));
-const crono = { live: null, finishing: false, endAt: 0, recId: null, lastR: null, raf: 0 };
+const crono = { live: null, finishing: false, endAt: 0, recId: null, lastR: null, raf: 0, openHist: null };
 
 const PILL_CLS = { cafe: ['cafe', 'A moer · com café'], vazio: ['vazio', 'A moer · em vazio'], moinho: ['moinho', 'A moer'] };
 
@@ -449,15 +449,19 @@ function onCronoFrame(f, r, live) {
       showResult(live.det.result(), live.det.mode);
       crono.endAt = live.n + live.sr * 1.5;
       const b = $('c-arm');
-      b.textContent = 'A guardar…';
+      b.textContent = 'A terminar…';
       b.disabled = true;
     } else crono.endAt = live.n;
   }
-  if ((crono.finishing && live.n >= crono.endAt) || live.seconds() > 150) finishTimer();
+  if ((crono.finishing && live.n >= crono.endAt) || live.seconds() > 150) finishTimer('auto');
 }
 
-function showResult(res, mode, interrupted = false) {
+// why: 'auto' (o detetor terminou ou passou o tempo limite), 'parado' (botão Parar),
+// 'interrompido' (a app foi para segundo plano)
+const CUT_TXT = { parado: 'Parado', interrompido: 'Interrompido' };
+function showResult(res, mode, why = 'auto') {
   crono.shown = true;
+  const cut = CUT_TXT[why];
   if (res.detected) {
     $('c-time').firstChild.nodeValue = fmt(res.totalSec, 2);
     if (mode === 'calibrado') {
@@ -466,10 +470,11 @@ function showResult(res, mode, interrupted = false) {
       $('c-split').hidden = false;
     }
     const ranOut = res.vazioSec > 0.3 && res.cafeSec > 0.3;
-    setPill('fim', interrupted ? 'Interrompido' : ranOut ? 'Terminado · o café acabou a meio' : res.vazioSec > 0.3 && res.cafeSec <= 0.3 ? 'Terminado · moeu em vazio' : 'Terminado');
+    setPill('fim', cut && res.complete === false ? `${cut} a meio da moagem` : ranOut ? 'Terminado · o café acabou a meio' : res.vazioSec > 0.3 && res.cafeSec <= 0.3 ? 'Terminado · moeu em vazio' : 'Terminado');
   } else {
-    setPill('erro', interrupted ? 'Interrompido' : 'Não ouvi o moinho');
-    showErr('c-err', interrupted ? '' : 'Se o moinho trabalhou, grava alguns exemplos no separador Gravar para a app aprender o som dele.');
+    $('c-time').firstChild.nodeValue = '0,00';
+    $('c-split').hidden = true;
+    setPill('erro', cut ? `${cut} · não ouvi o moinho` : 'Não ouvi o moinho');
   }
 }
 
@@ -481,7 +486,7 @@ function resetArm(text = 'Armar') {
 }
 
 async function armToggle() {
-  if (crono.live) { cancelTimer(); return; }
+  if (crono.live) { if (!crono.finishing) finishTimer('parado'); return; }
   showErr('c-err', '');
   $('c-after').hidden = true;
   $('c-split').hidden = true;
@@ -496,11 +501,12 @@ async function armToggle() {
   crono.recId = null;
   lockTabs(true);
   const b = $('c-arm');
-  b.textContent = 'Cancelar';
+  b.textContent = 'Parar';
   b.classList.remove('primary');
   try {
     await live.start(defs.rawMic);
   } catch (e) {
+    if (crono.live !== live) return;
     crono.live = null;
     lockTabs(false);
     resetArm();
@@ -508,23 +514,15 @@ async function armToggle() {
     showErr('c-err', micErrorText(e));
     return;
   }
-  if (crono.live !== live) return;
+  if (crono.live !== live) { live.stop(); return; }
   scopeC.reset(live.sr);
   $('c-mode').textContent = modeText(fp);
   keepAwake(true);
 }
 
-function cancelTimer() {
-  const live = crono.live;
-  crono.live = null;
-  live?.stop();
-  keepAwake(false);
-  lockTabs(false);
-  resetArm();
-  setPill('pronto', 'Cancelado');
-}
-
-async function finishTimer(interrupted = false) {
+// Fica guardada no telemóvel como "não guardada": só passa para as Gravações
+// quando é classificada, comentada ou se carrega em Guardar.
+async function finishTimer(why = 'auto') {
   const live = crono.live;
   if (!live) return;
   crono.live = null;
@@ -532,50 +530,237 @@ async function finishTimer(interrupted = false) {
   keepAwake(false);
   lockTabs(false);
   resetArm('Armar de novo');
-  if (!live.det) { setPill('erro', 'Não chegou som do microfone'); return; }
+  const det = live.det;
+  if (!det) { setPill(why === 'parado' ? 'pronto' : 'erro', why === 'parado' ? 'Parado' : 'Não chegou som do microfone'); return; }
   // o resultado não muda com os 1,5 s gravados a mais (o detetor já tinha terminado)
-  const res = live.det.result();
-  if (interrupted) res.reason = 'interrompido';
-  if (!crono.shown || interrupted) showResult(res, live.det.mode, interrupted);
-  const rec = makeRec(live, 'medicao', { detection: res, mode: live.det.mode });
+  const cut = why !== 'auto' && det.state !== 'fim' ? why : null;
+  const res = det.result();
+  if (cut) res.reason = cut;
+  if (!crono.shown || cut) showResult(res, det.mode, cut || 'auto');
+  const rec = makeRec(live, 'medicao', { detection: res, mode: det.mode, pending: true });
   if (!defs.keepAudio) rec.wav = null;
   try {
     await idb.put(rec);
     crono.recId = rec.id;
-    $('c-manual').value = '';
-    $('c-note').value = '';
-    document.querySelectorAll('#c-verdict input').forEach((i) => { i.checked = false; });
-    $('c-after').hidden = false;
+    showCard(rec);
     askPersist();
+    await prunePending();
   } catch (e) {
-    showErr('c-err', `Não consegui guardar a medição: ${e?.message || e}`);
+    showErr('c-err', `Não consegui guardar a medição no telemóvel: ${e?.message || e}`);
   }
   renderHistory();
 }
 
-const VERDICTS = { certo: 'certa', parou_cedo: 'parou antes do moinho', parou_tarde: 'continuou depois do moinho', comecou_cedo: 'começou antes do moinho', nao_moinho: 'não era o moinho' };
-async function saveVerdict(v) {
-  if (!crono.recId) return;
-  const rec = await idb.get(crono.recId);
-  if (!rec) return;
-  rec.verdict = v;
-  rec.sent = false;
-  await idb.put(rec);
-  toast(v === 'certo' ? 'Obrigado! Marcada como certa' : 'Obrigado! Marcada como errada');
-  renderHistory();
+function showCard(rec) {
+  const box = $('c-editor');
+  box.textContent = '';
+  box.append(recEditor(rec, { auto: true }));
+  $('c-after').hidden = false;
 }
 
-async function saveManual() {
-  if (!crono.recId) return;
-  const rec = await idb.get(crono.recId);
-  if (!rec) return;
-  const v = $('c-manual').value.trim();
-  rec.manualSec = v ? parseNum(v) : null;
-  rec.note = $('c-note').value.trim();
+// Só se guarda o som das últimas medições por guardar; as mais antigas ficam só com o tempo.
+const PENDING_AUDIO = 10, PENDING_MAX = 50;
+async function prunePending() {
+  const pend = (await idb.all()).filter((r) => r.pending);
+  for (const [i, r] of pend.entries()) {
+    if (i >= PENDING_MAX) await idb.del(r.id);
+    else if (i >= PENDING_AUDIO && r.wav) { r.wav = null; r.audioDropped = true; await idb.put(r); }
+  }
+}
+
+// ------------------------------------------------------------ classificação e nota
+const VERDICTS = { certo: 'certa', parou_cedo: 'parou antes do moinho', parou_tarde: 'continuou depois do moinho', comecou_cedo: 'começou antes do moinho', nao_moinho: 'não era o moinho', falhou: 'não ouviu o moinho' };
+const OPTS_DET = [['certo', 'Certa'], ['parou_cedo', 'Parou antes do moinho'], ['parou_tarde', 'Continuou depois do moinho'], ['comecou_cedo', 'Começou antes do moinho'], ['nao_moinho', 'Não era o moinho']];
+const OPTS_NODET = [['certo', 'Certa, não houve moagem'], ['falhou', 'O moinho trabalhou e não o ouviu']];
+const verdictMark = (r) => (!r.verdict ? '' : r.verdict === 'certo' ? '✓ certa' : `✗ ${VERDICTS[r.verdict] || 'errada'}`);
+
+// Avisa os outros sítios do ecrã que mostram a mesma gravação quando ela muda.
+const watchers = new Map();
+function watch(id, el, fn) {
+  if (!watchers.has(id)) watchers.set(id, new Set());
+  watchers.get(id).add({ el, fn });
+}
+function notify(rec, from) {
+  const set = watchers.get(rec.id);
+  if (!set) return;
+  for (const w of [...set]) {
+    if (!w.el.isConnected) { set.delete(w); continue; }
+    if (w.el !== from) w.fn(rec);
+  }
+}
+
+async function saveRec(id, patch) {
+  const rec = await idb.get(id);
+  if (!rec) return { gone: true };
+  if (rec.sent) return { sent: true, rec };
+  const wasPending = !!rec.pending;
+  Object.assign(rec, patch);
+  delete rec.pending;
+  if (wasPending) rec.savedAt = Date.now();
   rec.sent = false;
   await idb.put(rec);
-  toast('Guardado');
-  renderHistory();
+  askPersist();
+  return { rec, wasPending };
+}
+
+function textField(text, placeholder, flex, decimal = false) {
+  const label = document.createElement('label');
+  label.className = 'field';
+  label.style.flex = flex;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.placeholder = placeholder;
+  input.autocomplete = 'off';
+  if (decimal) input.inputMode = 'decimal';
+  label.append(text, input);
+  return { label, input };
+}
+
+// Classificação, tempo manual e nota de uma gravação.
+// auto: guarda logo ao escolher a classificação ou ao sair de um campo (Cronómetro);
+// sem auto: só guarda com o botão (Gravações).
+let edSeq = 0;
+function recEditor(rec, { auto = false } = {}) {
+  const isMed = rec.label === 'medicao';
+  const wrap = document.createElement('div');
+  wrap.className = 'editor';
+  const status = document.createElement('p');
+  status.className = 'ed-status';
+  wrap.append(status);
+  const radios = [];
+  let manual = null;
+  if (isMed) {
+    const fs = document.createElement('fieldset');
+    fs.className = 'labels';
+    const name = `verdict-${++edSeq}`;
+    for (const [v, t] of rec.detection?.detected ? OPTS_DET : OPTS_NODET) {
+      const l = document.createElement('label');
+      const i = document.createElement('input');
+      i.type = 'radio'; i.name = name; i.value = v;
+      const sp = document.createElement('span');
+      sp.textContent = t;
+      l.append(i, sp);
+      fs.append(l);
+      radios.push(i);
+    }
+    wrap.append(fs);
+  }
+  const row = document.createElement('div');
+  row.className = 'row';
+  if (isMed) {
+    const m = textField('Tempo manual (s)', 'ex.: 8,4', '1 1 110px', true);
+    manual = m.input;
+    row.append(m.label);
+  }
+  const n = textField('Nota', isMed ? 'ex.: longe, café' : 'ex.: tampa aberta', '2 1 180px');
+  const note = n.input;
+  row.append(n.label);
+  wrap.append(row);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn';
+  btn.textContent = auto ? 'Guardar' : 'Guardar alterações';
+  wrap.append(btn);
+
+  let cur = rec;
+  const fill = (r) => {
+    radios.forEach((i) => { i.checked = i.value === r.verdict; });
+    if (manual && document.activeElement !== manual) manual.value = r.manualSec != null ? String(r.manualSec).replace('.', ',') : '';
+    if (document.activeElement !== note) note.value = r.note || '';
+  };
+  const paint = (r) => {
+    cur = r;
+    [...radios, manual, note, btn].filter(Boolean).forEach((x) => { x.disabled = !!r.sent; });
+    btn.hidden = !!r.sent;
+    status.dataset.s = r.sent ? 'sent' : r.pending ? 'pending' : 'saved';
+    status.textContent = r.sent ? 'Já foi enviada: não dá para alterar.'
+      : r.pending ? `Ainda não guardada. Classifica, escreve uma nota ou carrega em Guardar.${r.wav ? '' : ' Sem som: só se guarda o som das últimas 10 por guardar.'}`
+        : auto ? 'Guardada nas gravações.' : 'Por enviar: podes alterar.';
+  };
+  const values = () => {
+    const p = { note: note.value.trim() };
+    if (isMed) {
+      const v = radios.find((i) => i.checked)?.value;
+      if (v) p.verdict = v;
+      const m = manual.value.trim();
+      p.manualSec = m ? parseNum(m) : null;
+    }
+    return p;
+  };
+  const commit = async () => {
+    const out = await saveRec(cur.id, values());
+    if (out.gone) { toast('Esta gravação foi apagada'); return; }
+    if (out.sent) { paint(out.rec); fill(out.rec); toast('Já foi enviada: não dá para alterar'); return; }
+    paint(out.rec);
+    toast(out.wasPending ? 'Guardada nas gravações' : 'Alteração guardada');
+    notify(out.rec, wrap);
+  };
+  if (auto) {
+    radios.forEach((i) => i.addEventListener('change', commit));
+    [manual, note].filter(Boolean).forEach((x) => x.addEventListener('change', commit));
+  }
+  btn.addEventListener('click', commit);
+  watch(rec.id, wrap, (r) => { paint(r); fill(r); });
+  fill(rec);
+  paint(rec);
+  return wrap;
+}
+
+// ------------------------------------------------------------ últimas medições
+function histSummary(r) {
+  const det = r.detection || {};
+  const cut = { parado: 'parada', interrompido: 'interrompida' }[det.reason];
+  const parts = [];
+  if (det.detected) {
+    parts.push(r.mode === 'calibrado' ? `café ${fmtS(det.cafeSec)} · vazio ${fmtS(det.vazioSec)}` : 'modo básico');
+    if (cut && det.complete === false) parts.push(`${cut} a meio`);
+  } else parts.push(cut ? `${cut} · moinho não detetado` : 'moinho não detetado');
+  if (r.manualSec != null) parts.push(`manual ${fmtS(r.manualSec)}`);
+  const vm = verdictMark(r);
+  if (vm) parts.push(vm);
+  if (r.note) parts.push(r.note);
+  return parts.join(' · ');
+}
+
+function histItem(r) {
+  let cur = r;
+  const li = document.createElement('li');
+  const head = document.createElement('button');
+  head.type = 'button';
+  head.className = 'hist-head';
+  head.setAttribute('aria-expanded', 'false');
+  const d = document.createElement('span'); d.className = 'd';
+  const t = document.createElement('span'); t.className = 't';
+  const s = document.createElement('span'); s.className = 's';
+  const paint = (x) => {
+    cur = x;
+    d.textContent = dtf.format(x.createdAt);
+    if (x.pending) {
+      const tg = document.createElement('span');
+      tg.className = 'tag pending';
+      tg.textContent = 'não guardada';
+      d.append(' ', tg);
+    }
+    t.textContent = x.detection?.detected ? fmtS(x.detection.totalSec) : '—';
+    s.textContent = histSummary(x);
+  };
+  paint(r);
+  head.append(d, t, s);
+  const body = document.createElement('div');
+  body.className = 'hist-body';
+  body.hidden = true;
+  const open = (on) => {
+    body.hidden = !on;
+    head.setAttribute('aria-expanded', String(on));
+    if (on) crono.openHist = cur.id;
+    else if (crono.openHist === cur.id) crono.openHist = null;
+    if (on && !body.firstChild) body.append(recEditor(cur, { auto: true }));
+  };
+  head.addEventListener('click', () => open(body.hidden));
+  watch(r.id, head, paint);
+  li.append(head, body);
+  if (crono.openHist === r.id) open(true);
+  return li;
 }
 
 async function renderHistory() {
@@ -590,28 +775,8 @@ async function renderHistory() {
     const sd = Math.sqrt(last.reduce((a, b) => a + (b - mean) ** 2, 0) / last.length);
     $('c-summary').textContent = `Média das últimas ${last.length}: ${fmtS(mean)} (± ${fmt(sd, 2)} s)`;
   } else $('c-summary').textContent = recs.length ? '' : 'Ainda não há medições.';
-  for (const r of recs.slice(0, 20)) {
-    const li = document.createElement('li');
-    const d = document.createElement('span'); d.className = 'd'; d.textContent = dtf.format(r.createdAt);
-    const t = document.createElement('span'); t.className = 't';
-    const s = document.createElement('span'); s.className = 's';
-    const det = r.detection || {};
-    if (det.detected) {
-      t.textContent = fmtS(det.totalSec);
-      const parts = [];
-      if (r.mode === 'calibrado') parts.push(`café ${fmtS(det.cafeSec)} · vazio ${fmtS(det.vazioSec)}`);
-      else parts.push('modo básico');
-      if (r.manualSec != null) parts.push(`manual ${fmtS(r.manualSec)}`);
-      if (r.verdict) parts.push(r.verdict === 'certo' ? '✓ certa' : `✗ ${VERDICTS[r.verdict] || 'errada'}`);
-      if (r.note) parts.push(r.note);
-      s.textContent = parts.join(' · ');
-    } else {
-      t.textContent = '—';
-      s.textContent = det.reason === 'interrompido' ? 'interrompida' : 'moinho não detetado';
-    }
-    li.append(d, t, s);
-    ol.append(li);
-  }
+  if (recs.some((r) => r.pending)) $('c-summary').textContent += `${$('c-summary').textContent ? ' · ' : ''}Toca numa medição para a classificar ou guardar.`;
+  for (const r of recs.slice(0, 20)) ol.append(histItem(r));
 }
 
 // ------------------------------------------------------------ GRAVAR
@@ -811,7 +976,7 @@ function renderFp(recs) {
 // ------------------------------------------------------------ GRAVAÇÕES
 async function renderList() {
   let recs = [];
-  try { recs = await idb.all(); } catch (e) { showErr('send-status', `Armazenamento indisponível: ${e?.message || e}`); }
+  try { recs = (await idb.all()).filter((r) => !r.pending); } catch (e) { showErr('send-status', `Armazenamento indisponível: ${e?.message || e}`); }
   renderFp(recs);
   const ul = $('rec-list');
   ul.textContent = '';
@@ -832,8 +997,18 @@ function recItem(r) {
   when.className = 'when';
   when.textContent = dtf.format(r.createdAt);
   const sm = document.createElement('small');
-  const det = r.detection;
-  sm.textContent = `${fmtS(r.durationSec, 1)} gravados${det?.detected ? ` · moinho ${fmtS(det.totalSec)}` : ''}${r.marks?.length ? ` · ${r.marks.length} marca${r.marks.length > 1 ? 's' : ''}` : ''}`;
+  const paintSmall = (x) => {
+    const det = x.detection;
+    sm.textContent = [
+      `${fmtS(x.durationSec, 1)} gravados`,
+      det?.detected && `moinho ${fmtS(det.totalSec)}`,
+      x.marks?.length && `${x.marks.length} marca${x.marks.length > 1 ? 's' : ''}`,
+      verdictMark(x),
+      x.note,
+    ].filter(Boolean).join(' · ');
+  };
+  paintSmall(r);
+  watch(r.id, sm, paintSmall);
   when.append(sm);
   const st = document.createElement('span');
   st.className = `st ${r.sent ? 'sent' : ''}`;
@@ -860,9 +1035,11 @@ async function fillRecBody(body, r, li) {
   add('Duração', fmtS(r.durationSec, 1));
   if (r.marks?.length) add('Marcado', r.marks.map(([s, e]) => `${fmt(s, 1)}–${fmt(e, 1)} s (${fmt(e - s, 1)} s)`).join(', '));
   if (r.detection) add('Deteção', r.detection.detected ? `${fmtS(r.detection.totalSec)}${r.mode === 'calibrado' ? ` (café ${fmtS(r.detection.cafeSec)}, vazio ${fmtS(r.detection.vazioSec)})` : ''} · ${r.mode}` : 'não detetado');
-  if (r.manualSec != null) add('Manual', fmtS(r.manualSec));
-  if (r.verdict) add('Avaliação', VERDICTS[r.verdict] || r.verdict);
-  if (r.note) add('Nota', r.note);
+  if (r.sent) {
+    if (r.manualSec != null) add('Manual', fmtS(r.manualSec));
+    if (r.verdict) add('Avaliação', VERDICTS[r.verdict] || r.verdict);
+    if (r.note) add('Nota', r.note);
+  }
   const micBits = [r.mic?.ctxRate && `${r.mic.ctxRate} Hz`, r.mic?.noiseSuppression === false ? 'sem supressão' : r.mic?.noiseSuppression ? 'com supressão' : null].filter(Boolean);
   if (micBits.length) add('Microfone', micBits.join(' · '));
   if (r.wav) {
@@ -886,6 +1063,7 @@ async function fillRecBody(body, r, li) {
     }
   }
   body.append(facts);
+  if (!r.sent) body.append(recEditor(r));
   const row = document.createElement('div');
   row.className = 'row';
   if (r.wav && navigator.canShare) {
@@ -913,7 +1091,7 @@ async function fillRecBody(body, r, li) {
     li.remove();
     toast('Gravação apagada');
     if (FP_LABELS.has(r.label)) await rebuildFp();
-    renderSend(await idb.all());
+    renderSend((await idb.all()).filter((x) => !x.pending));
   });
   row.append(del, no);
   body.append(row);
@@ -968,7 +1146,7 @@ let sending = false;
 async function sendAll() {
   if (sending) return;
   const { owner, repo } = defs;
-  const recs = (await idb.all()).filter((r) => !r.sent).reverse();
+  const recs = (await idb.all()).filter((r) => !r.sent && !r.pending).reverse();
   if (!recs.length) return;
   sending = true;
   $('send-btn').disabled = true;
@@ -1047,12 +1225,12 @@ async function renderDefs() {
     const persisted = await navigator.storage?.persisted?.();
     if (persisted != null) usage += persisted ? ' · persistente' : ' · pode ser limpo pelo sistema';
   } catch { /* opcional */ }
-  let n = 0;
-  try { n = (await idb.all()).length; } catch { /* nada */ }
+  let n = 0, np = 0;
+  try { const all = await idb.all(); np = all.filter((r) => r.pending).length; n = all.length - np; } catch { /* nada */ }
   const m = lastMic;
   $('d-diag').textContent = [
     `versão ${VERSION}`,
-    `gravações ${n}${usage ? ` · ${usage}` : ''}`,
+    `gravações ${n} · medições por guardar ${np}${usage ? ` · ${usage}` : ''}`,
     m ? `microfone: ${m.ctxRate} Hz · via ${m.via} · eco ${m.echoCancellation ?? '?'} · supressão ${m.noiseSuppression ?? '?'} · ganho auto ${m.autoGainControl ?? '?'}` : 'microfone: ainda não usado',
     `impressão digital: ${D.fingerprintUsable(fingerprint) ? Object.keys(fingerprint.classes).join(' + ') : 'nenhuma'}`,
     navigator.userAgent,
@@ -1089,8 +1267,6 @@ function init() {
     showView(b.dataset.view);
   }));
   $('c-arm').addEventListener('click', armToggle);
-  $('c-save-manual').addEventListener('click', saveManual);
-  $('c-verdict').addEventListener('change', (e) => { if (e.target.name === 'verdict') saveVerdict(e.target.value); });
   $('g-rec').addEventListener('click', recToggle);
   $('g-mark').addEventListener('click', markToggle);
   $('fp-rebuild').addEventListener('click', async () => { $('fp-status').textContent = 'A calcular…'; await rebuildFp(); toast('Impressão digital recalculada'); });
@@ -1104,7 +1280,7 @@ function init() {
   $('g-mode').textContent = modeText(usableFp());
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
-    if (crono.live) finishTimer(true);
+    if (crono.live) finishTimer('interrompido');
     if (grav.live) recStop();
   });
   const v = ls.get('moinho.view', 'v-crono');
