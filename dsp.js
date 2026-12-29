@@ -502,6 +502,7 @@ export const PARAMS = {
   backLongSim: 0.5,   // ... (semelhança média de 5 janelas) e o volume estiver a menos de backDb: ao longe, o motor em
                       // vazio a ganhar velocidade fica em 0,8-0,88, abaixo do limiar para ligar, durante 1-2 s (null: não recua)
   backLongFd: 0.5,    // ... e a forma do troço a mais (mediana da diferença café - vazio) do lado do vazio
+  cutSegGuard: true,  // ... e abaixo do volume típico do troço todo (não só do último segundo)
   cutDb: 10,          // fim pela queda de volume: o moinho é constante (±1 dB); se o volume cair mais do que isto face ao
   cutSec: 0.15,       // ... último cutRefSec e ficar assim durante cutSec, a moagem acabou, mesmo que a seguir venha um som
   cutRefSec: 1.0,     // ... parecido (a bomba ou o grupo a seguir à moagem). O café a acabar baixa ~7 dB e devagar (null: desliga)
@@ -790,6 +791,12 @@ export class Detector {
     if ((k0 - this.ownStart) * h < this.p.cutAfterSec) return -1;
     const ref = median(this.lv.slice(Math.max(this.ownStart, k0 - Math.round(this.p.cutRefSec / h)), k0));
     for (let k = k0; k <= i; k++) if (this.lv[k] >= ref - this.p.cutDb) return -1;
+    // e também abaixo do volume típico do troço inteiro: depois de uma tosse ou de uma porta mais altas do que o
+    // moinho, o volume cai em relação ao segundo anterior, mas volta ao do moinho (não é o fim)
+    if (this.p.cutSegGuard) {
+      const seg = median(this.lv.slice(this.ownStart, k0));
+      for (let k = k0; k <= i; k++) if (this.lv[k] >= seg - this.p.cutDb) return -1;
+    }
     return k0;
   }
 
