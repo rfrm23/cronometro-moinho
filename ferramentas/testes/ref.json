@@ -1,0 +1,792 @@
+{
+ "20261202-104827": {
+  "kind": "ruido"
+ },
+ "20261202-104910": {
+  "kind": "ruido"
+ },
+ "20261202-110959": {
+  "kind": "ruido"
+ },
+ "20261202-111029": {
+  "kind": "moagem",
+  "start": 0.05,
+  "end": 5.26,
+  "auto": true
+ },
+ "20261202-111158": {
+  "kind": "moagem",
+  "start": 1.08,
+  "end": 12.45,
+  "auto": true
+ },
+ "20261202-111325": {
+  "kind": "moagem",
+  "start": 2.91,
+  "end": 11.53,
+  "auto": true
+ },
+ "20261202-111628": {
+  "kind": "ruido"
+ },
+ "20261202-125724": {
+  "kind": "ruido"
+ },
+ "20261202-130003": {
+  "kind": "moagem",
+  "start": 2.51,
+  "end": 10.89,
+  "auto": true
+ },
+ "20261202-134635": {
+  "kind": "moagem",
+  "start": 1.27,
+  "end": 9.03,
+  "auto": true
+ },
+ "20261202-134719": {
+  "kind": "moagem",
+  "start": 0.29,
+  "end": 8.99,
+  "auto": true
+ },
+ "20261202-134830": {
+  "kind": "moagem",
+  "start": 1.46,
+  "end": 13.17,
+  "auto": true
+ },
+ "20261202-134859": {
+  "kind": "moagem",
+  "start": 0.05,
+  "end": 9.72,
+  "auto": true
+ },
+ "20261202-134938": {
+  "kind": "moagem",
+  "start": 2.34,
+  "end": 13.98,
+  "auto": true
+ },
+ "20261202-135047": {
+  "kind": "moagem",
+  "start": 0.5,
+  "end": 12.17,
+  "auto": true
+ },
+ "20261202-135200": {
+  "kind": "moagem",
+  "start": 2.4,
+  "end": 17.14,
+  "auto": true
+ },
+ "20261202-135251": {
+  "kind": "moagem",
+  "start": 4.23,
+  "end": 19.04,
+  "auto": true
+ },
+ "20261202-135403": {
+  "kind": "moagem",
+  "start": 12.17,
+  "end": 19.51,
+  "auto": true
+ },
+ "20261203-105530": {
+  "kind": "ruido"
+ },
+ "20261203-105554": {
+  "kind": "ruido"
+ },
+ "20261203-105954": {
+  "kind": "ruido"
+ },
+ "20261203-110056": {
+  "kind": "ruido"
+ },
+ "20261203-110233": {
+  "kind": "moagem",
+  "start": 42.25,
+  "end": 50.93,
+  "auto": true
+ },
+ "20261203-134358": {
+  "kind": "moagem",
+  "start": 4.15,
+  "end": 12.58,
+  "auto": true
+ },
+ "20261203-135153": {
+  "kind": "moagem",
+  "start": 21,
+  "end": 26.27,
+  "auto": true
+ },
+ "20261204-094047": {
+  "kind": "moagem",
+  "start": 5.41,
+  "end": 13.83,
+  "auto": true
+ },
+ "20261204-094200": {
+  "kind": "moagem",
+  "start": 0.86,
+  "end": 11.53,
+  "auto": true
+ },
+ "20261204-094232": {
+  "kind": "moagem",
+  "start": 2.59,
+  "end": 13.3,
+  "auto": true
+ },
+ "20261204-094304": {
+  "kind": "moagem",
+  "start": 3.32,
+  "end": 14.13,
+  "auto": true
+ },
+ "20261204-094343": {
+  "kind": "moagem",
+  "start": 1.67,
+  "end": 12.53,
+  "auto": true
+ },
+ "20261204-094452": {
+  "kind": "moagem",
+  "start": 1.76,
+  "end": 12.49,
+  "auto": true
+ },
+ "20261204-094545": {
+  "kind": "moagem",
+  "start": 6.79,
+  "end": 22.67,
+  "auto": true
+ },
+ "20261204-094701": {
+  "kind": "moagem",
+  "start": 1.31,
+  "end": 17.16,
+  "auto": true
+ },
+ "20261204-094739": {
+  "kind": "moagem",
+  "start": 5.56,
+  "end": 13.81,
+  "auto": true
+ },
+ "20261204-094908": {
+  "kind": "moagem",
+  "start": 6.45,
+  "end": 16.97,
+  "auto": true
+ },
+ "20261204-140643": {
+  "kind": "moagem",
+  "start": 2.85,
+  "end": 13.02,
+  "auto": true
+ },
+ "20261204-140725": {
+  "kind": "moagem",
+  "start": 0.33,
+  "end": 12.45,
+  "auto": true
+ },
+ "20261204-140759": {
+  "kind": "moagem",
+  "start": 0.67,
+  "end": 12.3,
+  "auto": true,
+  "manual": "fim: depois é a bomba (pulsação 7-15 dB)"
+ },
+ "20261204-140829": {
+  "kind": "moagem",
+  "start": 1.23,
+  "end": 12.96,
+  "auto": true
+ },
+ "20261204-140900": {
+  "kind": "moagem",
+  "start": 3.62,
+  "end": 15.31,
+  "auto": true
+ },
+ "20261204-140931": {
+  "kind": "moagem",
+  "start": 1.38,
+  "end": 13.13,
+  "auto": true
+ },
+ "20261204-141021": {
+  "kind": "moagem",
+  "start": 1.46,
+  "end": 12.98,
+  "auto": true
+ },
+ "20261205-115126": {
+  "kind": "moagem",
+  "start": 3.7,
+  "end": 8.89,
+  "auto": true
+ },
+ "20261205-115342": {
+  "kind": "moagem",
+  "start": 4.87,
+  "end": 16.22,
+  "auto": true
+ },
+ "20261205-135711": {
+  "kind": "moagem",
+  "start": 21.56,
+  "end": 32.89,
+  "auto": true
+ },
+ "20261206-111553": {
+  "kind": "moagem",
+  "start": 3.21,
+  "end": 15.05,
+  "auto": true
+ },
+ "20261206-111626": {
+  "kind": "moagem",
+  "start": 13,
+  "end": 25.01,
+  "auto": true
+ },
+ "20261206-111945": {
+  "kind": "moagem",
+  "start": 1.74,
+  "end": 13.81,
+  "auto": true
+ },
+ "20261206-112047": {
+  "kind": "moagem",
+  "start": 1.16,
+  "end": 13,
+  "auto": true
+ },
+ "20261206-141953": {
+  "kind": "moagem",
+  "start": 1.65,
+  "end": 13.49,
+  "auto": true
+ },
+ "20261207-103222": {
+  "kind": "moagem",
+  "start": 15.75,
+  "end": 27.3,
+  "auto": true
+ },
+ "20261207-135118": {
+  "kind": "moagem",
+  "start": 0.03,
+  "end": 9.97,
+  "auto": true
+ },
+ "20261207-135339": {
+  "kind": "moagem",
+  "start": 0.97,
+  "end": 12.3,
+  "auto": true
+ },
+ "20261207-135409": {
+  "kind": "moagem",
+  "start": 0.71,
+  "end": 11.89,
+  "auto": true
+ },
+ "20261207-135715": {
+  "kind": "moagem",
+  "start": 2.4,
+  "end": 13.71,
+  "auto": true
+ },
+ "20261208-102357": {
+  "kind": "moagem",
+  "start": 2.89,
+  "end": 14.05,
+  "auto": true
+ },
+ "20261208-141633": {
+  "kind": "moagem",
+  "start": 2.17,
+  "end": 13.15,
+  "auto": true
+ },
+ "20261209-092951": {
+  "kind": "moagem",
+  "start": 38.03,
+  "end": 42.87,
+  "auto": true
+ },
+ "20261209-093228": {
+  "kind": "moagem",
+  "start": 3.21,
+  "end": 14.01,
+  "auto": true
+ },
+ "20261209-093341": {
+  "kind": "moagem",
+  "start": 12.85,
+  "end": 24.35,
+  "auto": true
+ },
+ "20261209-093530": {
+  "kind": "moagem",
+  "start": 0.84,
+  "end": 12.49,
+  "auto": true
+ },
+ "20261209-093743": {
+  "kind": "ruido"
+ },
+ "20261209-093813": {
+  "kind": "ruido"
+ },
+ "20261209-133920": {
+  "kind": "ruido"
+ },
+ "20261209-134518": {
+  "kind": "moagem",
+  "start": 4.58,
+  "end": 15.95,
+  "auto": true
+ },
+ "20261210-092417": {
+  "kind": "moagem",
+  "start": 73.1,
+  "end": 78.05,
+  "auto": true
+ },
+ "20261210-092753": {
+  "kind": "moagem",
+  "start": 27.42,
+  "end": 38.39,
+  "auto": true
+ },
+ "20261210-132843": {
+  "kind": "moagem",
+  "start": 67.32,
+  "end": 78.37,
+  "auto": true
+ },
+ "20261210-132914": {
+  "kind": "moagem",
+  "start": 3.83,
+  "end": 12.06,
+  "auto": true
+ },
+ "20261210-133008": {
+  "kind": "moagem",
+  "start": 24.78,
+  "end": 32.59,
+  "auto": true
+ },
+ "20261210-133119": {
+  "kind": "moagem",
+  "start": 5.32,
+  "end": 17.65,
+  "auto": true
+ },
+ "20261211-103400": {
+  "kind": "moagem",
+  "start": 8.97,
+  "end": 18.72,
+  "auto": true
+ },
+ "20261211-103440": {
+  "kind": "moagem",
+  "start": 6.97,
+  "end": 16.31,
+  "auto": true
+ },
+ "20261211-103525": {
+  "kind": "moagem",
+  "start": 1.74,
+  "end": 11.02,
+  "auto": true
+ },
+ "20261211-103716": {
+  "kind": "moagem",
+  "start": 1.25,
+  "end": 13.92,
+  "auto": true
+ },
+ "20261211-103747": {
+  "kind": "moagem",
+  "start": 13.19,
+  "end": 25.91,
+  "auto": true
+ },
+ "20261211-140219": {
+  "kind": "ruido"
+ },
+ "20261211-140320": {
+  "kind": "moagem",
+  "start": 3.72,
+  "end": 9.33,
+  "auto": true
+ },
+ "20261211-140521": {
+  "kind": "moagem",
+  "start": 37.9,
+  "end": 50.29,
+  "auto": true
+ },
+ "20261213-143330": {
+  "kind": "moagem",
+  "start": 0.74,
+  "end": 13.05,
+  "auto": true
+ },
+ "20261213-143440": {
+  "kind": "moagem",
+  "start": 1.57,
+  "end": 13.54,
+  "auto": true
+ },
+ "20261213-143616": {
+  "kind": "moagem",
+  "start": 10.42,
+  "end": 22.26,
+  "auto": true
+ },
+ "20261214-093736": {
+  "kind": "ruido"
+ },
+ "20261214-093931": {
+  "kind": "moagem",
+  "start": 70.05,
+  "end": 75.36,
+  "auto": true
+ },
+ "20261214-094105": {
+  "kind": "moagem",
+  "start": 70.79,
+  "end": 82.36,
+  "auto": true
+ },
+ "20261214-094240": {
+  "kind": "ruido"
+ },
+ "20261214-133639": {
+  "kind": "moagem",
+  "start": 60.17,
+  "end": 71.54,
+  "auto": true
+ },
+ "20261215-101956": {
+  "kind": "ruido"
+ },
+ "20261215-102218": {
+  "kind": "moagem",
+  "start": 3.74,
+  "end": 14.94,
+  "auto": true
+ },
+ "20261215-102254": {
+  "kind": "ruido"
+ },
+ "20261215-121401": {
+  "kind": "ruido"
+ },
+ "20261215-121500": {
+  "kind": "ruido"
+ },
+ "20261215-121913": {
+  "kind": "moagem",
+  "start": 3.04,
+  "end": 14.15,
+  "auto": true
+ },
+ "20261215-121946": {
+  "kind": "ruido"
+ },
+ "20261215-134803": {
+  "kind": "moagem",
+  "start": 45.98,
+  "end": 55.05,
+  "auto": true
+ },
+ "20261215-134925": {
+  "kind": "moagem",
+  "start": 53.66,
+  "end": 64.65,
+  "auto": true
+ },
+ "20261215-134955": {
+  "kind": "moagem",
+  "start": 10.29,
+  "end": 21.28,
+  "auto": true
+ },
+ "20261215-135126": {
+  "kind": "moagem",
+  "start": 3.04,
+  "end": 14.13,
+  "auto": true
+ },
+ "20261215-135227": {
+  "kind": "moagem",
+  "start": 31.16,
+  "end": 36.87,
+  "auto": true
+ },
+ "20261215-140533": {
+  "kind": "ruido"
+ },
+ "20261215-140632": {
+  "kind": "ruido"
+ },
+ "20261215-140817": {
+  "kind": "ruido"
+ },
+ "20261216-100026": {
+  "kind": "ruido"
+ },
+ "20261216-100224": {
+  "kind": "moagem",
+  "start": 27.23,
+  "end": 36.21,
+  "auto": true
+ },
+ "20261216-100415": {
+  "kind": "ruido"
+ },
+ "20261216-133058": {
+  "kind": "moagem",
+  "start": 51.68,
+  "end": 57.31,
+  "auto": true
+ },
+ "20261216-133206": {
+  "kind": "moagem",
+  "start": 13.6,
+  "end": 22.65,
+  "auto": true
+ },
+ "20261216-133630": {
+  "kind": "ruido"
+ },
+ "20261216-201930": {
+  "kind": "ruido"
+ },
+ "20261217-105356": {
+  "kind": "moagem",
+  "start": 56.27,
+  "end": 66.04,
+  "auto": true
+ },
+ "20261217-105550": {
+  "kind": "moagem",
+  "start": 6.92,
+  "end": 19.81,
+  "auto": true
+ },
+ "20261217-105627": {
+  "kind": "moagem",
+  "start": 18.12,
+  "end": 31.05,
+  "auto": true
+ },
+ "20261217-105705": {
+  "kind": "moagem",
+  "start": 1.35,
+  "end": 14.2,
+  "auto": true
+ },
+ "20261217-105925": {
+  "kind": "moagem",
+  "start": 56.25,
+  "end": 68.94,
+  "auto": true
+ },
+ "20261217-134507": {
+  "kind": "moagem",
+  "start": 47.07,
+  "end": 52.85,
+  "auto": true
+ },
+ "20261217-134557": {
+  "kind": "moagem",
+  "start": 33.8,
+  "end": 41.61,
+  "auto": true
+ },
+ "20261217-134703": {
+  "kind": "moagem",
+  "start": 49.27,
+  "end": 60.49,
+  "auto": true
+ },
+ "20261217-134836": {
+  "kind": "ruido"
+ },
+ "20261217-134942": {
+  "kind": "moagem",
+  "start": 1.8,
+  "end": 11.13,
+  "auto": true
+ },
+ "20261218-065214": {
+  "kind": "moagem",
+  "start": 31.2,
+  "end": 40.37,
+  "auto": true
+ },
+ "20261220-090538": {
+  "kind": "moagem",
+  "start": 36,
+  "end": 40.03,
+  "auto": true
+ },
+ "20261220-090640": {
+  "kind": "moagem",
+  "start": 43.02,
+  "end": 52.13,
+  "auto": true
+ },
+ "20261221-112929": {
+  "kind": "moagem",
+  "start": 23.41,
+  "end": 33.63,
+  "auto": true
+ },
+ "20261221-113110": {
+  "kind": "moagem",
+  "start": 3.81,
+  "end": 13.96,
+  "auto": true
+ },
+ "20261221-113957": {
+  "kind": "moagem",
+  "start": 2.81,
+  "end": 12.96,
+  "auto": true
+ },
+ "20261221-114140": {
+  "kind": "moagem",
+  "start": 36.28,
+  "end": 46.62,
+  "auto": true
+ },
+ "20261221-114258": {
+  "kind": "moagem",
+  "start": 3.96,
+  "end": 18.81,
+  "auto": true
+ },
+ "20261221-114338": {
+  "kind": "moagem",
+  "start": 1.06,
+  "end": 15.86,
+  "auto": true
+ },
+ "20261221-114913": {
+  "kind": "moagem",
+  "start": 5.66,
+  "end": 15.5,
+  "auto": true
+ },
+ "20261221-133211": {
+  "kind": "moagem",
+  "start": 5.75,
+  "end": 15.39,
+  "auto": true
+ },
+ "20261222-105816": {
+  "kind": "ruido"
+ },
+ "20261222-110238": {
+  "kind": "ruido"
+ },
+ "20261222-132925": {
+  "kind": "moagem",
+  "start": 44.9,
+  "end": 49.25,
+  "auto": true
+ },
+ "20261222-133118": {
+  "kind": "moagem",
+  "start": 1.59,
+  "end": 11,
+  "auto": true
+ },
+ "20261223-120211": {
+  "kind": "moagem",
+  "start": 6.47,
+  "end": 12.36,
+  "auto": true
+ },
+ "20261223-120410": {
+  "kind": "moagem",
+  "start": 7.11,
+  "end": 16.42,
+  "auto": true
+ },
+ "20261223-121551": {
+  "kind": "ruido"
+ },
+ "20261223-132118": {
+  "kind": "moagem",
+  "start": 3.83,
+  "end": 11.04,
+  "auto": true
+ },
+ "20261223-132229": {
+  "kind": "moagem",
+  "start": 1.74,
+  "end": 10.68,
+  "auto": true
+ },
+ "20261224-104542": {
+  "kind": "moagem",
+  "start": 28.23,
+  "end": 37.24,
+  "auto": true
+ },
+ "20261226-134548": {
+  "kind": "moagem",
+  "start": 4.83,
+  "end": 14.01,
+  "auto": true
+ },
+ "20261229-112405": {
+  "kind": "moagem",
+  "start": 7.14,
+  "end": 16.82,
+  "auto": true
+ },
+ "20261229-112656": {
+  "kind": "moagem",
+  "start": 6.22,
+  "end": 16.07,
+  "auto": true
+ },
+ "20261229-112847": {
+  "kind": "moagem",
+  "start": 5.54,
+  "end": 17.7,
+  "auto": true
+ },
+ "20261229-113016": {
+  "kind": "moagem",
+  "start": 6.88,
+  "end": 18.91,
+  "auto": true
+ },
+ "20261229-113137": {
+  "kind": "moagem",
+  "start": 0.69,
+  "end": 12.77,
+  "auto": true
+ },
+ "20261229-113236": {
+  "kind": "moagem",
+  "start": 0.42,
+  "end": 12.47,
+  "auto": true
+ }
+}
