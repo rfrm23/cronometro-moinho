@@ -153,6 +153,8 @@ export class Analyzer {
     // tom do motor: energia 2,8-4 kHz face a 1-2,8 kHz (só conta na visão geral do troço, ver Detector.overall)
     this.toneK = [Math.ceil(1000 / this.binHz), Math.ceil(2800 / this.binHz), Math.floor(4000 / this.binHz)];
     this.env = new BandEnv(sampleRate, 1500, 6000);
+    this.mt = new MotorTone(sampleRate);
+    this.mtFirst = true;
   }
 
   // Analisa FFT_SIZE amostras a partir de `off`. Devolve dB por bin, por banda e o nível global.
@@ -189,7 +191,58 @@ export class Analyzer {
     const to = Math.min(len, off + HOP);
     const pulse = this.pulse.push(x, off, to);
     const env = this.env.push(x, off, to);
-    return { spec, bands, level: 10 * Math.log10(lev + 1e-14), pulse, tone: [tLo, tHi], env };
+    // tom do motor: as amostras novas até ao fim desta janela (na primeira, a janela inteira)
+    const mFrom = this.mtFirst ? off : off + N - HOP, mTo = Math.min(len, off + N);
+    this.mtFirst = false;
+    const mt = this.mt.push(x, mFrom, mTo);
+    return { spec, bands, level: 10 * Math.log10(lev + 1e-14), pulse, tone: [tLo, tHi], env, mt };
+  }
+}
+
+// Tom do motor do moinho: em vazio, o motor (sem carga) assobia numa frequência fixa entre ~320 e 400 Hz, 15 a 29 dB
+// acima das frequências vizinhas; com café, a moagem tapa-o. Devolve, a cada janela, a proeminência (dB) do pico mais
+// forte em 300-480 Hz face à mediana de ±80 Hz à volta (sem os ±12 Hz do próprio pico), num espectro fino (FFT de
+// 8192 pontos, ~6 Hz) somado ao longo dos últimos ~0,4 s. Independente do volume: vale igual com o telemóvel mais longe.
+// O valor de cada janela descreve os ~0,55 s que acabam no fim dessa janela (centro ~0,26 s antes).
+const MT_N = 8192;
+class MotorTone {
+  constructor(sr, { avgSec = 0.4, f0 = 300, f1 = 480, side = 80, excl = 12 } = {}) {
+    this.fft = new FFT(MT_N);
+    this.buf = new Float32Array(MT_N); this.w = 0; this.filled = 0;
+    this.re = new Float64Array(MT_N); this.im = new Float64Array(MT_N);
+    this.win = new Float64Array(MT_N);
+    for (let i = 0; i < MT_N; i++) this.win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / MT_N);
+    const bh = sr / MT_N;
+    this.k0 = Math.floor((f0 - side) / bh);
+    const k1 = Math.ceil((f1 + side) / bh);
+    this.p0 = Math.ceil(f0 / bh) - this.k0; this.p1 = Math.floor(f1 / bh) - this.k0;
+    this.side = Math.round(side / bh); this.excl = Math.round(excl / bh);
+    this.M = Math.max(1, Math.round(avgSec / (HOP / sr)));
+    this.hist = []; this.sum = new Float64Array(k1 - this.k0 + 1);
+    this.db = new Float64Array(this.sum.length); this.ref = [];
+  }
+  push(x, from, to) {
+    for (let i = from; i < to; i++) { this.buf[this.w] = x[i]; this.w = (this.w + 1) % MT_N; }
+    this.filled = Math.min(MT_N, this.filled + (to - from));
+    if (this.filled < MT_N) return null;
+    const re = this.re, im = this.im;
+    for (let i = 0; i < MT_N; i++) { re[i] = this.buf[(this.w + i) % MT_N] * this.win[i]; im[i] = 0; }
+    this.fft.transform(re, im);
+    const sp = new Float64Array(this.sum.length);
+    for (let k = 0; k < sp.length; k++) { const q = k + this.k0; sp[k] = re[q] * re[q] + im[q] * im[q]; this.sum[k] += sp[k]; }
+    this.hist.push(sp);
+    if (this.hist.length > this.M) { const o = this.hist.shift(); for (let k = 0; k < o.length; k++) this.sum[k] -= o[k]; }
+    const db = this.db;
+    for (let k = 0; k < db.length; k++) db[k] = 10 * Math.log10(Math.max(this.sum[k], 1e-30));
+    let best = -Infinity;
+    for (let k = this.p0; k <= this.p1; k++) {
+      const ref = this.ref; ref.length = 0;
+      for (let j = k - this.side; j <= k + this.side; j++) if (Math.abs(j - k) > this.excl && j >= 0 && j < db.length) ref.push(db[j]);
+      ref.sort((a, b) => a - b);
+      const p = db[k] - ref[ref.length >> 1];
+      if (p > best) best = p;
+    }
+    return Math.round(best * 100) / 100;
   }
 }
 
@@ -445,6 +498,22 @@ export const PARAMS = {
                       // quando as duas ficam abaixo
   pulseMax: 4.5,      // ... ou se a pulsação a 50 Hz dos agudos passar disto (moinho até 3,7 dB; bomba 5-11 dB)
   showSec: 0.25,      // o ecrã só mostra "a moer" depois de o som durar isto (estalidos e loiça duram menos)
+  backLongSec: 2.0,   // ao confirmar, continua a recuar o início até isto enquanto o som se parecer com o moinho
+  backLongSim: 0.4,   // ... (semelhança média de 5 janelas) e o volume estiver a menos de backDb: ao longe, o motor em
+                      // vazio a ganhar velocidade fica em 0,8-0,88, abaixo do limiar para ligar, durante 1-2 s (null: não recua)
+  cutDb: 10,          // fim pela queda de volume: o moinho é constante (±1 dB); se o volume cair mais do que isto face ao
+  cutSec: 0.15,       // ... último cutRefSec e ficar assim durante cutSec, a moagem acabou, mesmo que a seguir venha um som
+  cutRefSec: 1.0,     // ... parecido (a bomba ou o grupo a seguir à moagem). O café a acabar baixa ~7 dB e devagar (null: desliga)
+  cutAfterSec: 1.0,   // ... só depois de o troço durar isto
+  cutWaitSec: 3.0,    // ... o fim fica na queda, mas a decisão (é o moinho?) usa também o som até cutWaitSec depois,
+                      // como sem a queda: um som da máquina que fica mais baixo a meio não passa a contar só por ser cortado
+  cvFd: 2.754,        // café ou vazio: vazio se cvFd*forma + cvTone*min(tom, cvToneMax) + cvBias > 0 e forma > cvFdMin
+  cvTone: 0.827,      // ... forma: distância ao café menos distância ao vazio (média de ±0,2 s, só dentro da moagem);
+  cvBias: -8.917,     // ... tom: tom do motor (dB). Ajustado às gravações (deixando um dia de fora de cada vez)
+  cvToneMax: 16,      // ... um tom muito forte (ex.: zumbido da rede) não chega sozinho para dizer "vazio"
+  cvFdMin: -0.8,      // ... com a forma claramente de café, é café, haja o tom que houver
+  cvSpinSec: 0.4,     // ... nos primeiros cvSpinSec o motor está a arrancar: ficam com a classe dos cvSpinSec seguintes
+  cvShowSec: 0.8,     // ... o ecrã só diz "com café" ou "em vazio" depois de o som durar isto (antes, só "a moer")
   geralK: 26.5,       // visão geral do troço no fim: nota = tom do motor (dB) - geralK x instabilidade (ver overall)
   geralPct: 20,       // ... instabilidade dos 20 % de meios segundos mais calmos
   geralMin: -20.2,    // ... e o troço é ignorado se a nota ficar abaixo disto (null: não verifica). Nas tuas gravações
@@ -470,6 +539,7 @@ export class Detector {
     this.frameOn = [];
     this.frameCls = [];
     this.frameDiff = [];
+    this.mtv = [];        // tom do motor por janela (dB; null antes de haver 8192 amostras)
     this.levels = [];
     this.bg = null;
     this.classDiff = 0;
@@ -494,6 +564,9 @@ export class Detector {
     this.env = [];        // envolvente 1,5-6 kHz por janela [n, soma, soma dos quadrados] (estabilidade)
     this.runPre = null;   // volume antes do troço provisório (para medir a subida)
     this.runFast = false; // troço provisório com arranque nítido (o ecrã já mostra "a moer")
+    this.cutEnd = -1;     // fim da moagem marcado por uma queda de volume (à espera da decisão), ou -1
+    this.cutAt = -1;      // janela em que a queda foi detetada
+    this.endHow = null;   // como acabou a moagem: 'pausa' (o som parou ou deixou de se parecer) ou 'queda' (de volume)
     if (this.fp) {
       this.lowRef = this.fp.classes.cafe || Object.values(this.fp.classes)[0];
       this.lowB = this.fp.union.filter((k) => this.fp.centers[k] < 300);
@@ -510,7 +583,15 @@ export class Detector {
     return s / this.lowB.length;
   }
 
-  scoreFp(bands) {
+  // café ou vazio a partir da forma (fd) e do tom do motor (dB)
+  isVazio(fd, mt) {
+    const p = this.p;
+    if (p.cvTone == null) return fd > 0;
+    const t = Math.min(p.cvToneMax, mt ?? 0);
+    return fd > p.cvFdMin && p.cvFd * fd + p.cvTone * t + p.cvBias > 0;
+  }
+
+  scoreFp(bands, mt = null) {
     const fp = this.fp;
     let best = 0, pres = 0, bestQn = 0;
     const dist = {};
@@ -537,7 +618,7 @@ export class Detector {
     if (dist.cafe != null && dist.vazio != null) {
       this.frameDiff.push(dist.cafe - dist.vazio);
       this.classDiff += this.alpha * (dist.cafe - dist.vazio - this.classDiff);
-      cls = this.classDiff <= 0 ? 'cafe' : 'vazio';
+      cls = this.isVazio(this.classDiff, mt) ? 'vazio' : 'cafe';
     } else {
       cls = Object.keys(fp.classes)[0];
     }
@@ -551,7 +632,7 @@ export class Detector {
     const i = ++this.i;
     let score, raw, on, cls = null;
     if (this.fp) {
-      const r = this.scoreFp(f.bands);
+      const r = this.scoreFp(f.bands, f.mt);
       raw = r.score;
       this.raw.push(raw);
       this.sum += raw;
@@ -567,6 +648,9 @@ export class Detector {
         this.held++;
       }
       cls = r.cls;
+      // o motor a arrancar ainda não diz se há café: o ecrã mostra só "a moer"
+      const st = this.state === 'moer' ? this.startFrame : this.state === 'escuta' && this.runStart >= 0 ? this.provStart : -1;
+      if (this.p.cvShowSec && (st < 0 || (i - st) * this.hopSec < this.p.cvShowSec)) cls = 'moinho';
     } else {
       if (this.state === 'escuta' && !this.prevOn) {
         this.levels.push(f.level);
@@ -591,6 +675,7 @@ export class Detector {
     this.qnV.push(this.fp ? this.lastQn : 0);
     this.low.push(this.fp ? this.lowExcess(f.bands) : 0);
     this.tone.push(f.tone || null);
+    this.mtv.push(f.mt ?? null);
     this.env.push(f.env || null);
     const high = raw >= this.p.rawThr;
 
@@ -603,6 +688,17 @@ export class Detector {
           const lim = i - Math.round(this.p.backMaxSec / this.hopSec);
           const minLv = f.level - this.p.backDb;
           while (j - 1 >= 0 && j - 1 >= lim && this.raw[j - 1] >= this.p.backThr && this.lv[j - 1] >= minLv) j--;
+          if (this.fp && this.p.backLongSim != null && j === lim) {
+            // ao longe, o motor em vazio a ganhar velocidade parece-se com o moinho, mas não o suficiente para ligar
+            const lim2 = Math.max(0, i - Math.round(this.p.backLongSec / this.hopSec));
+            const sm = (k) => { let a = 0, n = 0; for (let q = Math.max(0, k - 2); q <= Math.min(i, k + 2); q++) { a += this.raw[q]; n++; } return a / n; };
+            let j2 = j;
+            while (j2 - 1 >= lim2 && sm(j2 - 1) >= this.p.backLongSim && this.lv[j2 - 1] >= minLv) j2--;
+            // só se antes houver uma subida nítida de volume (o motor a arrancar do silêncio); com um som contínuo
+            // antes (chaleira, exaustor) não recua
+            const pa = j2 - Math.round(0.6 / this.hopSec), pb = j2 - Math.round(0.1 / this.hopSec);
+            if (j2 < j && pa >= 0 && median(this.lv.slice(j2, i + 1)) - median(this.lv.slice(pa, pb)) >= this.p.jumpDb) j = j2;
+          }
           this.provStart = j;
           // volume de 0,5 a 1,5 s antes: o moinho arranca com uma subida nítida, a chaleira não
           const a = j - Math.round(1.5 / this.hopSec), b = j - Math.round(0.5 / this.hopSec);
@@ -621,6 +717,7 @@ export class Detector {
         } else this.runFast = true;
         if (go) {
           this.state = 'moer';
+          this.cutEnd = this.cutAt = -1;
           this.startFrame = this.ownStart = this.provStart;
           // Uma tosse no primeiro segundo parte a moagem em dois: se o troço curto anterior acabou
           // há pouco e o intervalo não teve silêncio (as bandas do moinho continuaram lá), junta-os.
@@ -639,35 +736,91 @@ export class Detector {
         this.reason = 'sem-moinho';
       }
     } else if (this.state === 'moer') {
+      if (this.cutEnd < 0 && this.fp && this.p.cutDb != null) {
+        // o volume caiu de repente: a moagem acabou antes da queda, mesmo que a seguir venha um som parecido
+        const cut = this.volumeDrop(i);
+        if (cut >= 0) { this.cutEnd = Math.max(this.startFrame, Math.min(this.lastHigh, cut - 1)); this.cutAt = i; }
+      }
       if (on) {
         this.lastOn = i;
         if (high) this.lastHigh = i;
-      } else if ((i - this.lastOn) * this.hopSec > this.p.maxGapSec) {
-        // o fim é a última janela com semelhança alta (a média móvel fica ligada um pouco mais)
-        const end = Math.max(this.startFrame, this.lastHigh);
-        // a duração mínima conta só este troço (assim impulsos curtos, como os da bomba, não se somam)
-        const tot = (end - this.ownStart + 1) * this.hopSec;
-        // graves a mais ao longo de todo o troço: chaleira ou outro aparelho, não o moinho
-        const lowMed = this.fp ? median(this.low.slice(this.ownStart, end + 1)) : 0;
-        if (tot < this.p.minGrindSec) {
-          // curto demais para ser o moinho: esquece e continua à escuta
-          this.lastIgnored = { start: this.ownStart, end };
-          this.ignore(tot, 'curto');
-        } else if (lowMed > this.p.lowMaxDb) {
-          this.ignore(tot, 'graves'); // graves a mais ao longo de todo o troço: chaleira ou outro aparelho
-        } else if (this.fp && this.lowQuality(this.ownStart, end)) {
-          this.ignore(tot, this.lastWhy); // parecido com o moinho só de vez em quando, ou a pulsar como a bomba
-        } else if (this.fp && this.overallLow(this.ownStart, end)) {
-          this.ignore(tot, 'geral'); // o som inteiro não tem o tom do motor e a estabilidade do moinho
-        } else {
-          this.state = 'fim';
-          this.endFrame = end;
-          this.reason = 'ok';
-          this.endOverall = this.lastOverall;
-        }
+      }
+      const pause = !on && (i - this.lastOn) * this.hopSec > this.p.maxGapSec;
+      const waited = this.cutEnd >= 0 && (i - this.cutAt) * this.hopSec >= this.p.cutWaitSec;
+      if (pause || waited) {
+        // o fim é a última janela com semelhança alta (a média móvel fica ligada um pouco mais), ou a queda de volume
+        const last = pause ? Math.max(this.startFrame, this.lastHigh) : i;
+        if (this.cutEnd >= 0) this.closeSegment(this.cutEnd, 'queda', Math.max(this.cutEnd, last));
+        else this.closeSegment(last, 'pausa', last);
       }
     }
     return { i, t: frameTime(i, this.sr), score, raw, on, cls: on ? cls : null, state: this.state };
+  }
+
+  // Café ou vazio, por janela, de `from` a `to` (fim da moagem já conhecido, por isso sem atraso):
+  //  - forma: média centrada de ±0,2 s da diferença de forma, só com janelas da moagem;
+  //  - tom do motor: o valor que descreve os ~0,55 s centrados nesta janela (o de ~0,26 s depois), sem sair da moagem;
+  //  - os primeiros cvSpinSec (o motor a arrancar) ficam com a classe da maioria dos cvSpinSec seguintes.
+  classes(from, to) {
+    const h = this.hopSec, fd = this.frameDiff, mt = this.mtv, out = [];
+    const w = Math.max(1, Math.round(0.2 / h)), lag = Math.round(0.256 / h), full = Math.round(0.533 / h);
+    for (let i = from; i <= to; i++) {
+      let s = 0, n = 0;
+      const a = this.p.cvTone == null ? Math.max(0, i - w) : Math.max(from, i - w), b = this.p.cvTone == null ? Math.min(fd.length - 1, i + w) : Math.min(to, i + w);
+      for (let q = a; q <= b; q++) { s += fd[q]; n++; }
+      const j = Math.max(Math.min(from + full, to), Math.min(to, i + lag));
+      out.push(this.isVazio(s / n, mt[j]) ? 'vazio' : 'cafe');
+    }
+    const sp = this.p.cvSpinSec ? Math.round(this.p.cvSpinSec / h) : 0;
+    if (sp && out.length > sp) {
+      const nxt = out.slice(sp, 2 * sp), v = nxt.filter((c) => c === 'vazio').length;
+      const c = v * 2 > nxt.length ? 'vazio' : 'cafe';
+      for (let k = 0; k < sp; k++) out[k] = c;
+    }
+    return out;
+  }
+
+  // Queda de volume: as últimas cutSec janelas todas mais de cutDb abaixo da mediana do cutRefSec anterior.
+  // Devolve a primeira janela da queda, ou -1.
+  volumeDrop(i) {
+    const h = this.hopSec, n = Math.max(1, Math.round(this.p.cutSec / h)), k0 = i - n + 1;
+    if ((k0 - this.ownStart) * h < this.p.cutAfterSec) return -1;
+    const ref = median(this.lv.slice(Math.max(this.ownStart, k0 - Math.round(this.p.cutRefSec / h)), k0));
+    for (let k = k0; k <= i; k++) if (this.lv[k] >= ref - this.p.cutDb) return -1;
+    return k0;
+  }
+
+  // Verificações de um troço [from, to]: null se passa, ou o motivo para o ignorar.
+  check(from, to) {
+    if ((to - from + 1) * this.hopSec < this.p.minGrindSec) return 'curto';
+    // graves a mais ao longo de todo o troço: chaleira ou outro aparelho, não o moinho
+    if (this.fp && median(this.low.slice(from, to + 1)) > this.p.lowMaxDb) return 'graves';
+    // parecido com o moinho só de vez em quando, ou a pulsar como a bomba
+    if (this.fp && this.lowQuality(from, to)) return this.lastWhy;
+    // o som inteiro não tem o tom do motor e a estabilidade do moinho
+    if (this.fp && this.overallLow(from, to)) return 'geral';
+    return null;
+  }
+
+  // Fecha o troço atual: a moagem acaba em `end`; a decisão (é o moinho?) olha para o som de ownStart a `decideTo`.
+  // Aceita-o (fim da medição) ou ignora-o e volta à escuta.
+  closeSegment(end, how, decideTo) {
+    // a duração mínima conta só este troço (assim impulsos curtos, como os da bomba, não se somam)
+    const tot = (end - this.ownStart + 1) * this.hopSec;
+    if (tot < this.p.minGrindSec) {
+      // curto demais para ser o moinho: esquece e continua à escuta
+      this.lastIgnored = { start: this.ownStart, end };
+      this.ignore(tot, 'curto');
+      return;
+    }
+    this.lastOverall = null;
+    const why = this.check(this.ownStart, decideTo);
+    if (why) { this.ignore((decideTo - this.ownStart + 1) * this.hopSec, why); return; }
+    this.state = 'fim';
+    this.endFrame = end;
+    this.reason = 'ok';
+    this.endHow = how;
+    this.endOverall = this.lastOverall;
   }
 
   // Qualidade do troço (sem os primeiros 0,3 s, o motor a arrancar): baixa se a semelhança mediana ficar
@@ -725,6 +878,7 @@ export class Detector {
     this.ignored.push({ startSec: r2(frameTime(this.ownStart, this.sr)), totalSec: r2(tot), why, ...(this.lastOverall && why === 'geral' ? { geral: this.lastOverall } : {}) });
     this.lastOverall = null;
     this.state = 'escuta';
+    this.cutEnd = this.cutAt = -1;
     this.startFrame = this.ownStart = this.runStart = this.provStart = this.lastOn = this.lastHigh = -1;
     this.stableTot = 0;
   }
@@ -732,26 +886,24 @@ export class Detector {
   // Arranque ainda por confirmar (o ecrã já pode mostrar "a moer").
   pending() { return this.state === 'escuta' && this.runStart >= 0 && this.runFast && (this.i - this.runStart + 1) * this.hopSec >= this.p.showSec; }
 
+  // a moagem já acabou (queda de volume) e a app está só a confirmar que era o moinho
+  // (só para troços que já chegam para ser o moinho; os mais curtos vão ser ignorados de qualquer forma)
+  confirming() { return this.state === 'moer' && this.cutEnd >= 0 && (this.cutEnd - this.ownStart + 1) * this.hopSec >= this.p.minGrindSec; }
+
   elapsed() {
     if (this.pending()) return (this.i - this.provStart + 1) * this.hopSec;
     if (this.startFrame < 0) return 0;
-    const end = this.endFrame >= 0 ? this.endFrame : Math.max(this.startFrame, this.lastHigh);
+    const end = this.endFrame >= 0 ? this.endFrame : this.cutEnd >= 0 ? this.cutEnd : Math.max(this.startFrame, this.lastHigh);
     return (end - this.startFrame + 1) * this.hopSec;
   }
 
   result() {
     if (this.startFrame < 0) return { detected: false, mode: this.mode, reason: this.reason || 'interrompido' };
-    const end = this.endFrame >= 0 ? this.endFrame : Math.max(this.startFrame, this.lastHigh);
+    const end = this.endFrame >= 0 ? this.endFrame : this.cutEnd >= 0 ? this.cutEnd : Math.max(this.startFrame, this.lastHigh);
     const counts = { cafe: 0, vazio: 0, moinho: 0 };
     if (this.frameDiff.length) {
-      // café ou vazio: média centrada de ±0,2 s da diferença de forma (sem atraso)
-      const w = Math.max(1, Math.round(0.2 / this.hopSec));
-      const fd = this.frameDiff;
-      for (let i = this.startFrame; i <= end; i++) {
-        let s = 0, n = 0;
-        for (let q = Math.max(0, i - w); q <= Math.min(fd.length - 1, i + w); q++) { s += fd[q]; n++; }
-        counts[s / n <= 0 ? 'cafe' : 'vazio']++;
-      }
+      const cl = this.classes(this.startFrame, end);
+      for (const c of cl) counts[c]++;
     } else {
       let last = null;
       for (let i = this.startFrame; i <= end; i++) {
@@ -772,6 +924,7 @@ export class Detector {
       cafeSec: Math.round(counts.cafe * h * 1000) / 1000,
       vazioSec: Math.round(counts.vazio * h * 1000) / 1000,
       ...(this.endOverall ? { geral: this.endOverall } : {}),
+      ...(this.endHow ? { endHow: this.endHow } : {}),
     };
   }
 }

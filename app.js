@@ -1,7 +1,7 @@
 // app.js — interface do Cronómetro do Moinho.
-import * as D from './dsp.js?v=0.3.7';
+import * as D from './dsp.js?v=0.3.8';
 
-const VERSION = '0.3.7';
+const VERSION = '0.3.8';
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (Number.isFinite(x) ? x.toFixed(d).replace('.', ',') : '–');
 const fmtS = (x, d = 2) => `${fmt(x, d)} s`;
@@ -428,7 +428,9 @@ function cronoUi() {
   if (det.state === 'moer' || det.pending()) {
     // mostra "a moer" logo que o som aparece; a confirmação (0,2 s) corre por trás
     const cls = r?.cls || det.frameCls.slice(-30).filter(Boolean).pop() || 'moinho';
-    setPill(...(PILL_CLS[cls] || PILL_CLS.moinho));
+    // o volume caiu (o moinho parou): o tempo já está parado; falta só confirmar que era o moinho (até 3 s)
+    if (det.confirming?.()) setPill('moinho', 'O moinho parou · a confirmar…');
+    else setPill(...(PILL_CLS[cls] || PILL_CLS.moinho));
     $('c-time').firstChild.nodeValue = fmt(det.elapsed(), 2);
   } else if (det.state === 'escuta') {
     const ig = det.ignored?.at(-1);
