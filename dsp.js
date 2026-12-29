@@ -499,8 +499,9 @@ export const PARAMS = {
   pulseMax: 4.5,      // ... ou se a pulsação a 50 Hz dos agudos passar disto (moinho até 3,7 dB; bomba 5-11 dB)
   showSec: 0.25,      // o ecrã só mostra "a moer" depois de o som durar isto (estalidos e loiça duram menos)
   backLongSec: 2.0,   // ao confirmar, continua a recuar o início até isto enquanto o som se parecer com o moinho
-  backLongSim: 0.4,   // ... (semelhança média de 5 janelas) e o volume estiver a menos de backDb: ao longe, o motor em
+  backLongSim: 0.5,   // ... (semelhança média de 5 janelas) e o volume estiver a menos de backDb: ao longe, o motor em
                       // vazio a ganhar velocidade fica em 0,8-0,88, abaixo do limiar para ligar, durante 1-2 s (null: não recua)
+  backLongFd: 0.5,    // ... e a forma do troço a mais (mediana da diferença café - vazio) do lado do vazio
   cutDb: 10,          // fim pela queda de volume: o moinho é constante (±1 dB); se o volume cair mais do que isto face ao
   cutSec: 0.15,       // ... último cutRefSec e ficar assim durante cutSec, a moagem acabou, mesmo que a seguir venha um som
   cutRefSec: 1.0,     // ... parecido (a bomba ou o grupo a seguir à moagem). O café a acabar baixa ~7 dB e devagar (null: desliga)
@@ -697,7 +698,9 @@ export class Detector {
             // só se antes houver uma subida nítida de volume (o motor a arrancar do silêncio); com um som contínuo
             // antes (chaleira, exaustor) não recua
             const pa = j2 - Math.round(0.6 / this.hopSec), pb = j2 - Math.round(0.1 / this.hopSec);
-            if (j2 < j && pa >= 0 && median(this.lv.slice(j2, i + 1)) - median(this.lv.slice(pa, pb)) >= this.p.jumpDb) j = j2;
+            // e só com a forma do motor em vazio no troço a mais (com café, o moinho soa logo a moinho e não precisa disto)
+            const vz = this.p.backLongFd == null || median(this.frameDiff.slice(j2, j)) > this.p.backLongFd;
+            if (j2 < j && pa >= 0 && vz && median(this.lv.slice(j2, i + 1)) - median(this.lv.slice(pa, pb)) >= this.p.jumpDb) j = j2;
           }
           this.provStart = j;
           // volume de 0,5 a 1,5 s antes: o moinho arranca com uma subida nítida, a chaleira não
